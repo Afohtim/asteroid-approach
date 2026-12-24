@@ -32,6 +32,13 @@ def run(tmp_path, remote, database_url):
             "BACKUP_DIR": str(tmp_path / "backups"),
             "UPLOAD_DIR": str(tmp_path / "clone"),
             "UPLOAD_REMOTE": str(remote),
+            # The script signs commits with the project's Git name and email,
+            # which a fresh copy may not have.
+            "GIT_CONFIG_COUNT": "2",
+            "GIT_CONFIG_KEY_0": "user.name",
+            "GIT_CONFIG_VALUE_0": "Test",
+            "GIT_CONFIG_KEY_1": "user.email",
+            "GIT_CONFIG_VALUE_1": "test@example.test",
         }
         return subprocess.run([SCHEDULING / script], env=env, capture_output=True, text=True)
 
