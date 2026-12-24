@@ -51,6 +51,18 @@ class Direction:
     uncertainty_arcsec: Decimal | None
 
 
+@dataclass(frozen=True)
+class DailyPosition:
+    """Where an approach is at one moment, from the centre of the Earth."""
+
+    approach_id: int
+    jd: Decimal
+    ra_deg: Decimal
+    dec_deg: Decimal
+    distance_au: Decimal
+    uncertainty_arcsec: Decimal | None
+
+
 class Arrival(Enum):
     ENTERED_WINDOW = "entered window"  # the 60 days moved on to include it
     RETURNED = "returned"              # seen before, but not in the previous fetch
@@ -153,6 +165,31 @@ def directions(conn: psycopg.Connection) -> dict[int, Direction]:
             """
         ).fetchall()
     return {row.approach_id: row for row in rows}
+
+
+def daily_positions(conn: psycopg.Connection, fetch: Fetch) -> dict[int, list[DailyPosition]]:
+    """The start of every day for each approach in a fetch, by approach ID, in order.
+
+    As with directions, positions for an older prediction are left out.
+    """
+    by_approach = defaultdict(list)
+    with conn.cursor(row_factory=class_row(DailyPosition)) as cursor:
+        rows = cursor.execute(
+            """
+            SELECT d.approach_id, d.jd, d.ra_deg, d.dec_deg, d.distance_au, d.uncertainty_arcsec
+            FROM daily_positions d
+            JOIN predictions p
+              ON p.approach_id = d.approach_id
+             AND p.orbit_id = d.orbit_id
+             AND p.jd = d.closest_jd
+            WHERE p.fetch_id = %s
+            ORDER BY d.approach_id, d.jd
+            """,
+            (fetch.id,),
+        )
+        for row in rows:
+            by_approach[row.approach_id].append(row)
+    return dict(by_approach)
 
 
 def latest_changes(conn: psycopg.Connection) -> Changes | None:

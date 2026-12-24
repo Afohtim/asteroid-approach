@@ -55,7 +55,27 @@ class SkyPosition:
 
 
 def build_url(des: str, times: list[Decimal]) -> str:
-    """times are Julian dates, as in a close-approach prediction's jd."""
+    """times are Julian dates, as in a close-approach prediction's jd.
+
+    Horizons refuses addresses over about 2000 characters, or some 60 times.
+    """
+    listed = " ".join(_quoted(str(jd)) for jd in _rounded(times))
+    return _url(des, {"TLIST": listed, "TLIST_TYPE": "'JD'"})
+
+
+def build_daily_url(des: str, times: list[Decimal]) -> str:
+    """For times that are exactly a day apart. There can be any number of them."""
+    ordered = _rounded(times)
+    if len(ordered) < 2 or any(b - a != 1 for a, b in zip(ordered, ordered[1:])):
+        raise ValueError("the times must be a day apart")
+    return _url(des, {
+        "START_TIME": _quoted(f"JD{ordered[0]}"),
+        "STOP_TIME": _quoted(f"JD{ordered[-1]}"),
+        "STEP_SIZE": "'1d'",
+    })
+
+
+def _url(des: str, times: dict[str, str]) -> str:
     params = {
         "format": "json",
         "COMMAND": _quoted(_lookup(des)),
@@ -63,8 +83,7 @@ def build_url(des: str, times: list[Decimal]) -> str:
         "MAKE_EPHEM": "'YES'",
         "EPHEM_TYPE": "'OBSERVER'",
         "CENTER": "'500@399'",  # the centre of the Earth
-        "TLIST": " ".join(_quoted(str(jd)) for jd in _rounded(times)),
-        "TLIST_TYPE": "'JD'",
+        **times,
         "TIME_TYPE": "'TT'",
         "CAL_FORMAT": "'JD'",
         "QUANTITIES": _quoted(QUANTITIES),

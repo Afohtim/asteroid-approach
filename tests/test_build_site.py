@@ -8,6 +8,7 @@ import pytest
 
 import build_site
 from build_site import (
+    MapObject,
     SiteError,
     build,
     direction_cell,
@@ -20,16 +21,27 @@ from build_site import (
     format_time_range,
     format_time_shift,
     format_when,
+    free_label_spot,
+    julian_date,
     label_spot,
+    map_object,
     range_lines,
+    ring_label_spots,
     ticks,
     utc_time,
 )
 from cad_api import CadResponse, parse_response
 from constellations import NAMES
 from horizons_api import SkyPosition
-from site_data import Direction
-from sky_store import missing_paths, path_times, save_path
+from site_data import DailyPosition, Direction
+from sky_store import (
+    daily_times,
+    missing_daily,
+    missing_paths,
+    path_times,
+    save_daily,
+    save_path,
+)
 from store import save_fetch
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -239,7 +251,7 @@ def test_every_link_and_file_exists(conn, site):
     save(conn, DAY_1 + timedelta(days=1), *REAL[1:])
     folder = site()
     pages = list(folder.rglob("*.html"))
-    assert len(pages) == 32
+    assert len(pages) == 33
     for path in pages:
         for target in re.findall(r'(?:href|src)="([^"]+)"', read(path)):
             if not target.startswith("https://"):
@@ -449,3 +461,141 @@ def test_main_reports_an_empty_database(conn, database_url, monkeypatch, capsys,
     assert build_site.main() == 1
     assert "nothing has been fetched yet" in capsys.readouterr().err
     assert not (tmp_path / "site").exists()
+
+
+# --- Map ---
+
+START_JD = Decimal("2461398.5")  # the start of 24 December
+MOON_AU = Decimal("0.00256955529")  # one Moon distance
+NEAR = replace(BASE, jd=START_JD + 3, des="2026 AB", fullname="(2026 AB)", dist_au=MOON_AU * 4)
+
+
+def daily(*distances, ra=0, error=Decimal(36)):
+    """One position a day, this many Moon distances away. RA 0 is to the right."""
+    return [
+        DailyPosition(1, START_JD + n, Decimal(ra), Decimal(0), MOON_AU * d, error)
+        for n, d in enumerate(distances)
+    ]
+
+
+def towards(ra, error=Decimal(36)):
+    return Direction(1, Decimal(ra), Decimal(0), "Psc", error)
+
+
+def test_julian_date_reverses_utc_time():
+    assert julian_date(utc_time(BASE.jd)) == pytest.approx(float(BASE.jd), abs=1e-6)
+
+
+def test_object_is_placed_between_two_days():
+    noon = utc_time(START_JD + Decimal("0.5"))
+    item = map_object(NEAR, daily(10, 8, 6, 4, 6), towards(0), noon)
+    assert item.now == pytest.approx((9, 0, 0), abs=1e-3)
+    assert [round(p[0], 2) for p in item.ahead] == [9, 8, 6, 5]        # two days on
+    assert [round(p[0], 2) for p in item.track] == [9, 8, 6, 4]        # until its closest
+    assert item.closest == pytest.approx((4, 0, 0), abs=1e-3)
+    assert item.on_map
+
+
+def test_no_track_to_a_closest_point_that_has_passed():
+    item = map_object(NEAR, daily(7, 6, 5, 4, 5, 6, 7), towards(0), utc_time(START_JD + 5))
+    assert item.passed
+    assert item.track == []
+    assert item.closest == pytest.approx((4, 0, 0), abs=1e-3)
+
+
+def test_uncertain_object_is_not_placed():
+    now = utc_time(START_JD + Decimal("0.5"))
+    assert map_object(NEAR, daily(9, 8, error=Decimal(18001)), None, now) > 5
+    assert map_object(NEAR, daily(9, 8, error=None), None, now) == 180
+    # The worse of the two days counts.
+    assert map_object(NEAR, daily(9) + daily(9, 8, error=Decimal(36000))[1:], None, now) == 10
+
+
+def test_uncertain_closest_point_is_left_out():
+    now = utc_time(START_JD + Decimal("0.5"))
+    for direction in (None, towards(0, Decimal(36000)), towards(0, None)):
+        item = map_object(NEAR, daily(9, 8, 7, 6), direction, now)
+        assert isinstance(item, MapObject)
+        assert (item.closest, item.track) == (None, [])
+
+
+def test_no_position_for_this_moment():
+    assert map_object(NEAR, [], None, NOW) is None
+    assert map_object(NEAR, daily(9, 8), None, utc_time(START_JD + 5)) is None
+
+
+def test_map_label_avoids_what_is_taken():
+    free = free_label_spot(100, 100, 5, "2026 AB", [], 340)
+    assert free[0] > 105  # to the right
+    beside = free_label_spot(100, 100, 5, "2026 AB", [free], 340)
+    assert beside[2] < 95  # to the left
+    assert free_label_spot(100, 100, 5, "2026 AB", [(0, 0, 340, 340)], 340) is None
+    assert free_label_spot(335, 100, 5, "2026 AB", [], 340)[2] < 330  # stays inside
+
+
+def test_ring_numbers_avoid_dots():
+    assert ring_label_spots(100, [50], []) == [pytest.approx((100, 50))]
+    [(x, y)] = ring_label_spots(100, [50], [(95, 45, 105, 55)])
+    assert abs(x - 100) >= 14
+
+
+def fill_map(conn, **errors):
+    """Save made-up positions. errors holds arcseconds by the last letter of a name."""
+    for path in missing_daily(conn):
+        error = Decimal(errors.get(path.des[-1], 36))
+        far = 40 if path.des.endswith("F") else 10
+        dec = -30 if path.des.endswith("S") else 30
+        save_daily(conn, path, [
+            SkyPosition(jd, Decimal(0), Decimal(dec), MOON_AU * far - n * MOON_AU / 10, "Psc", error, None)
+            for n, jd in enumerate(daily_times(path.first_day, path.closest_jd))
+        ])
+
+
+def on_map(text, name):
+    """The first drawing's link for an object."""
+    return re.search(rf'<a class="(pt[^"]*)"[^>]*data-tip="([^"]*{name}[^"]*)".*?</a>', text, re.S)
+
+
+def test_map_page(conn, site):
+    names = {n: replace(NEAR, des=f"2026 A{n}", fullname=f"(2026 A{n})") for n in "NSFU"}
+    names["N"] = replace(names["N"], dist_au=MOON_AU * 2)
+    save(conn, DAY_1, *names.values())
+    fill_map(conn, U=36000)
+    text = read(site() / "map.html")
+
+    assert "3</span> of the 4 tracked objects" in text
+    north, south, far = (on_map(text, f"2026 A{n}") for n in "NSF")
+    assert north[1] == "pt closest"
+    assert re.search(r"9\.9\d Moon distances away\n2026 AN\n\d\.\d+ above the plane\nClosest on 26 Dec", north[2])
+    assert "below" in south[1] and "below the plane" in south[2]
+    assert "<circle class=\"mark" in north[0] and "<path class=\"mark" in far[0]  # at the edge
+    assert on_map(text, "2026 AU") is None
+    assert re.search(r'Too uncertain to place.*2026 AU</a> \(10°\)', text, re.S)
+    assert "No position yet" not in text
+    # Everything drawn is also in the table.
+    table = re.search("<tbody>.*</tbody>", text, re.S)[0]
+    assert all(f"2026 A{n}</a>" in table for n in "NSF")
+
+
+def test_map_page_before_any_positions(conn, site):
+    save(conn, DAY_1, NEAR)
+    text = read(site() / "map.html")
+    assert "0</span> of the 1 tracked objects" in text
+    assert re.search("No position yet.*2026 AB</a>", text, re.S)
+    assert "Every object on the map" not in text
+
+
+def test_main_page_keeps_its_chart_and_links_to_the_map(conn, site):
+    save(conn, DAY_1, *REAL)
+    text = read(site() / "index.html")
+    assert 'aria-label="Approaches by date and distance"' in text
+    assert 'href="map.html"' in text
+    assert "map-ring" not in text
+
+
+def test_names_on_the_map_are_escaped(conn, site):
+    save(conn, DAY_1, replace(NEAR, fullname="<b>x</b>"))
+    fill_map(conn)
+    text = read(site() / "map.html")
+    assert "<b>" not in text
+    assert "&lt;b&gt;x" in text

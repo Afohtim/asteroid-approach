@@ -6,7 +6,13 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from horizons_api import HorizonsError, ObjectUnavailable, build_url, parse_response
+from horizons_api import (
+    HorizonsError,
+    ObjectUnavailable,
+    build_daily_url,
+    build_url,
+    parse_response,
+)
 
 FIXTURES = Path(__file__).parent / "fixtures/horizons"
 CLOSEST = Decimal("2461401.920323138")  # 2026 YP
@@ -78,7 +84,35 @@ def test_unsafe_or_empty_requests_are_refused():
         build_url("2026 YP", [])
 
 
+def test_build_daily_url():
+    days = [Decimal("2461398.5") + n for n in range(121)]
+    url = build_daily_url("2026 YP", days)
+    assert len(url) < 1000  # Horizons refuses addresses over about 2000
+    sent = {key: value[0] for key, value in parse_qs(urlsplit(url).query).items()}
+    assert sent["COMMAND"] == "'DES=2026 YP;'"
+    assert sent["START_TIME"] == "'JD2461398.500000000'"
+    assert sent["STOP_TIME"] == "'JD2461518.500000000'"
+    assert sent["STEP_SIZE"] == "'1d'"
+    assert sent["TIME_TYPE"] == "'TT'"
+    assert "TLIST" not in sent
+
+
+@pytest.mark.parametrize("offsets", [[0], [0, 2], [0, Decimal("0.5")], [0, 1, 1]])
+def test_daily_url_needs_whole_days(offsets):
+    with pytest.raises(ValueError, match="a day apart"):
+        build_daily_url("2026 YP", [Decimal("2461398.5") + n for n in offsets])
+
+
 # --- Real answers ---
+
+
+def test_parses_daily_positions():
+    days = [Decimal("2461398.5") + n for n in range(5)]
+    positions = parse_response(load("daily.json"), "2026 YP", "3", days)
+    assert [p.constellation for p in positions] == ["Ari", "Per", "Per", "Cas", "Cep"]
+    assert positions[0].distance_au == Decimal("0.00557607506745")
+    with pytest.raises(HorizonsError, match="different times"):
+        parse_response(load("daily.json"), "2026 YP", "3", days[:4])
 
 
 def test_parses_a_path():

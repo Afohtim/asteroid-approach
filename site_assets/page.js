@@ -7,7 +7,16 @@
   tip.setAttribute("aria-hidden", "true"); // each point has its own label
   document.body.append(tip);
 
+  // On the map, also pick out the point's arrow and path.
+  const light = (point, on) => {
+    if (!point.dataset.id) return;
+    for (const lines of document.querySelectorAll(`[data-lines="${point.dataset.id}"]`)) {
+      lines.classList.toggle("on", on);
+    }
+  };
+
   const show = (point) => {
+    light(point, true);
     tip.replaceChildren(
       ...point.dataset.tip.split("\n").map((line) => {
         const row = document.createElement("div");
@@ -23,13 +32,20 @@
     tip.style.top = `${above < 8 ? mark.bottom + 10 : above}px`;
   };
   const hide = () => { tip.hidden = true; };
+  const leave = (point) => { hide(); light(point, false); };
 
-  for (const point of document.querySelectorAll(".pt")) {
-    point.addEventListener("pointerenter", () => show(point));
-    point.addEventListener("pointerleave", hide);
-    point.addEventListener("focus", () => show(point));
-    point.addEventListener("blur", hide);
-  }
+  // Listen on the whole page, because the map replaces its points.
+  const listen = (type, action) => {
+    document.addEventListener(type, (event) => {
+      const point = event.target.closest?.(".pt");
+      // Moving within a point is not entering or leaving it.
+      if (point && !point.contains(event.relatedTarget)) action(point);
+    });
+  };
+  listen("pointerover", show);
+  listen("pointerout", leave);
+  listen("focusin", show);
+  listen("focusout", leave);
   addEventListener("scroll", hide, { passive: true });
 
   // The page is a file, so only the browser can tell when it has gone stale.

@@ -64,7 +64,10 @@ def test_old_and_new_databases_end_up_the_same(empty):
     run_by_hand(empty, ALL[0])
     migrate(empty)
     upgraded = columns(empty)
-    empty.execute("DROP TABLE schema_migrations, sky_positions, predictions, approaches, fetches")
+    empty.execute(
+        "DROP TABLE schema_migrations, daily_positions, sky_positions, predictions,"
+        " approaches, fetches"
+    )
     empty.commit()
     migrate(empty)
     assert columns(empty) == upgraded
