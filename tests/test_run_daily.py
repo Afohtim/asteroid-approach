@@ -36,6 +36,8 @@ def run(tmp_path, database_url):
         stand_in(project / "scheduling/upload_backup.sh", f"NAME=$0; {step}")
         stand_in(project / "scheduling/publish_site.sh", f"NAME=$0; {step}")
         stand_in(tmp_path / "bin/osascript", f'echo "$2" >> "{notifications}"')
+        if not shutil.which("caffeinate"):  # only Macs have it
+            stand_in(tmp_path / "bin/caffeinate", 'shift; exec "$@"')
         shutil.copy(SCRIPT, project / "scheduling/run_daily.sh")
 
         env = os.environ | {

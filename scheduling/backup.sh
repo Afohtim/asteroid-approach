@@ -4,7 +4,7 @@
 
 set -euo pipefail
 
-PG_BIN=/opt/homebrew/opt/postgresql@17/bin
+PG_BIN="${PG_BIN:-/opt/homebrew/opt/postgresql@17/bin}"
 DATABASE_URL="${DATABASE_URL:-postgresql://localhost/asteroid}"
 BACKUP_DIR="${BACKUP_DIR:-$HOME/Backups/asteroid}"
 KEEP_NEWEST=30

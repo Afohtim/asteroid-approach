@@ -5,7 +5,7 @@
 set -euo pipefail
 
 PROJECT="$(cd "$(dirname "$0")/.." && pwd)"
-PG_BIN=/opt/homebrew/opt/postgresql@17/bin
+PG_BIN="${PG_BIN:-/opt/homebrew/opt/postgresql@17/bin}"
 BACKUP_DIR="${BACKUP_DIR:-$HOME/Backups/asteroid}"
 UPLOAD_DIR="${UPLOAD_DIR:-$HOME/Backups/asteroid-github}"
 UPLOAD_REMOTE="${UPLOAD_REMOTE:-git@github.com:Afohtim/asteroid-backups.git}"

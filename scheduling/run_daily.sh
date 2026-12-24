@@ -3,7 +3,7 @@
 # Output goes to the log set in the job file.
 
 PROJECT="$(cd "$(dirname "$0")/.." && pwd)" || exit 1
-PG_ISREADY=/opt/homebrew/opt/postgresql@17/bin/pg_isready
+PG_BIN="${PG_BIN:-/opt/homebrew/opt/postgresql@17/bin}"
 export DATABASE_URL="${DATABASE_URL:-postgresql://localhost/asteroid}"
 status=0
 
@@ -22,10 +22,10 @@ log "starting"
 
 # At login, PostgreSQL may still be starting.
 for _ in {1..60}; do
-    "$PG_ISREADY" -q -d "$DATABASE_URL" && break
+    "$PG_BIN/pg_isready" -q -d "$DATABASE_URL" && break
     sleep 1
 done
-if ! "$PG_ISREADY" -q -d "$DATABASE_URL"; then
+if ! "$PG_BIN/pg_isready" -q -d "$DATABASE_URL"; then
     report fetch "PostgreSQL is not ready"
     exit 1
 fi
