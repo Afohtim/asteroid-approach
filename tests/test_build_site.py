@@ -174,6 +174,22 @@ def test_changes_are_described(conn, site):
     assert "No longer predicted to come this close" in index
 
 
+def test_approach_that_may_have_moved_past_the_window(conn, site):
+    steady = replace(BASE, jd=BASE.jd + 30, des="2026 AB", fullname="(2026 AB)")
+    late = replace(
+        BASE, jd=BASE.jd + 58, des="2026 AC", fullname="(2026 AC)",
+        t_sigma_raw="5_00:00", t_sigma_minutes=5 * 24 * 60,
+    )
+    save(conn, DAY_1, steady, late)
+    save(conn, DAY_1 + timedelta(days=1), steady)
+    folder = site(NOW + timedelta(days=1))
+    index = read(folder / "index.html")
+    assert "Its date may have moved past the next 60 days" in index
+    assert "No longer predicted" not in index
+    [page] = [t for t in map(read, (folder / "approach").iterdir()) if "<h1>2026 AC" in t]
+    assert "Its date may have moved past the next 60 days. It was last expected on" in page
+
+
 def test_skipped_object_is_not_called_dropped(conn, site):
     steady = replace(BASE, jd=BASE.jd + 30, des="2026 AB", fullname="(2026 AB)")
     unclear = replace(steady, des="2026 AC", fullname="(2026 AC)")
@@ -206,7 +222,7 @@ def test_approach_page_status_and_chart(conn, site):
     }
     assert "Passed Earth on" in pages["2026 XJ9"]
     assert "Passes Earth on" in pages["2026 AB"]
-    assert "No longer in NASA's predictions" in pages["2026 AC"]
+    assert "No longer predicted to come this close. It was last expected on" in pages["2026 AC"]
     assert "<polyline" in pages["2026 AB"]
     assert "<polyline" not in pages["2026 AC"]
     assert "Only one prediction is saved" in pages["2026 AC"]
