@@ -90,3 +90,12 @@ its working copy. Do not edit it, or the repository on GitHub, by hand.
 
 Run the tests with `.venv/bin/pytest`. They need PostgreSQL running and a
 database called `asteroid_test`.
+
+The scripts look for PostgreSQL's commands where Homebrew puts them. Set `PG_BIN` if
+they are somewhere else, and `TEST_DATABASE_URL` if the test database needs a
+different address. The tests also need `git` and `rsync`. For example, on Debian or
+Ubuntu with PostgreSQL 17:
+
+```bash
+PG_BIN=/usr/lib/postgresql/17/bin .venv/bin/pytest
+```

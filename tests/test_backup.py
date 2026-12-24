@@ -4,6 +4,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
+from psycopg.conninfo import make_conninfo
 
 SCRIPT = Path(__file__).parent.parent / "scheduling/backup.sh"
 
@@ -67,12 +68,12 @@ def test_running_again_keeps_monthly_backups(backup, tmp_path):
     assert len(after_first) == 32
 
 
-def test_failure_leaves_every_backup_alone(backup, tmp_path):
+def test_failure_leaves_every_backup_alone(backup, database_url, tmp_path):
     for n in range(40):
         (tmp_path / file_name(today() - timedelta(days=n))).write_text("good")
     before = names(tmp_path)
 
-    result = backup("postgresql://localhost/asteroid_missing")
+    result = backup(make_conninfo(database_url, dbname="asteroid_missing"))
 
     assert result.returncode != 0
     assert "does not exist" in result.stderr
