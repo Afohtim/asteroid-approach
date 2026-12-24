@@ -59,6 +59,7 @@ a:focus-visible, .pt:focus-visible { outline: 2px solid var(--ink); outline-offs
   .chart svg:nth-of-type(3) { display: none; }
   .chart svg:nth-of-type(4) { display: block; }
 }
+.chart-note { margin-block: 14px 0; font-size: 14px; }
 svg text { fill: var(--soft); font-size: 13px; font-variant-numeric: tabular-nums; }
 svg .name { fill: var(--ink); font-size: 15px; font-weight: 600; }
 .grid { stroke: var(--line); stroke-width: 1; }
@@ -66,6 +67,9 @@ svg .name { fill: var(--ink); font-size: 15px; font-weight: 600; }
 .leader { stroke: var(--ink); stroke-width: 1; }
 .earth { stroke: #6aabf1; stroke-width: 3; }
 .trend { fill: none; stroke: var(--dot); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.spread { fill: none; stroke: var(--dot); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; opacity: 0.6; }
+.spread.closest { stroke: var(--accent); opacity: 0.8; }
+.spread.passed { opacity: 0.3; }
 .range { fill: var(--dot); opacity: 0.16; }
 .hit { fill: transparent; }
 .mark { fill: var(--dot); stroke: var(--ground); stroke-width: 2; }

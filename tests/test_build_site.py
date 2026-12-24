@@ -12,11 +12,13 @@ from build_site import (
     build,
     format_minute,
     format_moon,
+    format_range,
     format_size,
     format_time_range,
     format_time_shift,
     format_when,
     label_spot,
+    range_lines,
     ticks,
     utc_time,
 )
@@ -72,6 +74,19 @@ def test_known_distance():
     assert format_moon(Decimal("0.00257")) == "1.00"
 
 
+@pytest.mark.parametrize(
+    "low, high, text",
+    [
+        ("0.041435", "0.041440", ""),             # both 16.1
+        ("0.003620", "0.003640", "1.41 to 1.42"),
+        ("0.0256", "0.0258", "9.96 to 10.0"),
+    ],
+)
+def test_range_is_hidden_when_both_ends_look_the_same(low, high, text):
+    point = replace(BASE, dist_min_au=Decimal(low), dist_max_au=Decimal(high))
+    assert format_range(point) == text
+
+
 def test_size_range():
     # H = 22 is commonly given as about 110 to 240 m.
     assert format_size(Decimal("22")) == "110 to 240 m"
@@ -121,6 +136,32 @@ def test_label_stays_inside_the_chart():
     assert x + 9 * len("2026 YP") <= 320
 
 
+def test_label_avoids_lines():
+    clear = label_spot(50, 200, "2026 YP", [], 40, 330, [(50, 100, 50, 200), (40, 200, 80, 200)])
+    assert clear == (64, 192)  # its own lines do not get in the way
+    moved = label_spot(50, 200, "2026 YP", [], 40, 330, [(90, 180, 90, 300)])
+    assert moved == (40, 174)  # above the line
+
+
+BOX = (40, 20, 330, 400)
+
+
+def test_range_lines_cover_the_range():
+    lines, arrows = range_lines(100, 200, (80, 150, 120, 230), BOX, 5.5)
+    assert lines == [(80, 200, 120, 200), (100, 150, 100, 230)]
+    assert arrows == []
+
+
+def test_range_lines_stop_at_the_edge_with_an_arrow():
+    lines, arrows = range_lines(100, 200, (10, -500, 190, 230), BOX, 5.5)
+    assert lines == [(40, 200, 190, 200), (100, 20, 100, 230)]
+    assert len(arrows) == 2
+
+
+def test_range_smaller_than_the_dot_has_no_line():
+    assert range_lines(100, 200, (98, 197, 102, 203), BOX, 5.5) == ([], [])
+
+
 # --- Pages ---
 
 
@@ -131,7 +172,11 @@ def test_builds_every_page_from_real_data(conn, site):
     assert "<h1>2026 YP comes closest, at 1.41 Moon distances</h1>" in index
     assert "31 objects pass" in index
     assert "Only one day is saved so far" in index
-    assert "left out" not in index
+    assert index.count('class="spread') > 0
+    assert "An arrow means" in index
+    for text in map(read, folder.rglob("*.html")):
+        assert not re.search(r"([\d.]+) to \1(?![\d.])", text)
+    assert "the match with earlier predictions was unclear" not in index
     assert "Last fetched 24 Dec 2026, 06:00 UTC" in index
     assert 'data-fetched="2026-12-24T06:00:00+00:00"' in index
     assert len(list((folder / "approach").iterdir())) == 31
@@ -204,6 +249,43 @@ def test_skipped_object_is_not_called_dropped(conn, site):
     assert "Not in the latest saved data. It was last expected on" in page
 
 
+def test_every_page_links_to_the_code(conn, site):
+    save(conn, DAY_1, BASE)
+    folder = site()
+    pages = [folder / "index.html", *(folder / "approach").iterdir()]
+    assert len(pages) == 2
+    for page in pages:
+        assert 'href="https://github.com/Afohtim/asteroid-approach"' in read(page)
+    assert (folder / "README.md").exists()
+
+
+def test_every_page_describes_itself_for_link_previews(conn, site):
+    save(conn, DAY_1, BASE)
+    folder = site()
+    [approach] = (folder / "approach").iterdir()
+
+    def tags(path):
+        return dict(re.findall(r'<meta (?:name|property)="([^"]+)" content="([^"]*)">', read(path)))
+
+    main, detail = tags(folder / "index.html"), tags(approach)
+    address = "https://afohtim.github.io/asteroid-site/"
+    assert main["og:title"] == "Asteroid tracker"
+    assert main["og:url"] == address
+    assert detail["og:title"] == "2026 XJ9 approach"
+    assert detail["og:url"] == f"{address}approach/{approach.name}"
+    assert detail["og:description"] == (
+        "Passed Earth on 24 Dec 2026, 00:21 UTC, at 15.3 Moon distances."
+    )
+    for found in (main, detail):
+        assert found["description"] == found["og:description"]
+        assert found["twitter:card"] == "summary_large_image"
+        assert found["og:image"] == f"{address}preview.png"
+    picture = (folder / "preview.png").read_bytes()
+    assert picture.startswith(b"\x89PNG")
+    size = int.from_bytes(picture[16:20]), int.from_bytes(picture[20:24])
+    assert size == (int(main["og:image:width"]), int(main["og:image:height"]))
+
+
 def test_tiny_changes_are_left_out(conn, site):
     point = replace(BASE, jd=BASE.jd + 30)
     save(conn, DAY_1, point)
@@ -226,6 +308,14 @@ def test_approach_page_status_and_chart(conn, site):
     assert "<polyline" in pages["2026 AB"]
     assert "<polyline" not in pages["2026 AC"]
     assert "Only one prediction is saved" in pages["2026 AC"]
+
+
+def test_exact_predictions_have_no_lines_on_the_main_chart(conn, site):
+    exact = replace(BASE, dist_min_au=BASE.dist_au, dist_max_au=BASE.dist_au, t_sigma_minutes=1)
+    save(conn, DAY_1, exact)
+    index = read(site() / "index.html")
+    assert 'class="spread' not in index
+    assert "An arrow means" not in index
 
 
 def test_identical_exact_predictions_can_be_charted(conn, site):

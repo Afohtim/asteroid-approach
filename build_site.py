@@ -32,6 +32,7 @@ from site_data import (
 
 PROJECT = Path(__file__).parent
 ASSETS = PROJECT / "site_assets"
+SITE_URL = "https://afohtim.github.io/asteroid-site/"  # link previews need full addresses
 MARKER = ".asteroid-site"  # shows that a folder was made here and can be replaced
 
 KM_PER_AU = 149_597_870.7
@@ -77,6 +78,12 @@ def moon_distances(au) -> float:
 def format_moon(au) -> str:
     value = moon_distances(au)
     return f"{value:.2f}" if abs(value) < 10 else f"{value:.1f}"
+
+
+def format_range(point: Point) -> str:
+    """The distances it could have, or nothing if both ends round to the same number."""
+    low, high = format_moon(point.dist_min_au), format_moon(point.dist_max_au)
+    return "" if low == high else f"{low} to {high}"
 
 
 def format_km(au) -> str:
@@ -178,9 +185,18 @@ def day_ticks(first: date, last: date, count: int) -> list[date]:
 
 
 def label_spot(
-    px: float, py: float, text: str, others: list[tuple[float, float]], left: float, right: float
+    px: float,
+    py: float,
+    text: str,
+    others: list[tuple[float, float]],
+    left: float,
+    right: float,
+    lines: list[tuple[float, float, float, float]] = [],
 ) -> tuple[float, float]:
-    """Where a dot's label can start without covering another dot or leaving the chart."""
+    """Where a dot's label can start without covering another dot or leaving the chart.
+
+    lines holds horizontal and vertical lines to avoid, as (x1, y1, x2, y2).
+    """
     width, height = len(text) * 9, 15
     above = max(left, min(right - width, px - width / 2))
     spots = [
@@ -190,11 +206,42 @@ def label_spot(
     ]
     inside = [(x, y) for x, y in spots if left <= x and x + width <= right]
     for x, y in inside:
-        if not any(
+        on_dot = any(
             x - 8 < ox < x + width + 8 and y - height - 4 < oy < y + 10 for ox, oy in others
-        ):
+        )
+        on_line = any(
+            x1 < x + width + 3 and x2 > x - 3 and y1 < y + 4 and y2 > y - height
+            for x1, y1, x2, y2 in lines
+        )
+        if not on_dot and not on_line:
             return x, y
     return (inside or spots)[0]
+
+
+def range_lines(
+    px: float, py: float, ends: tuple[float, float, float, float],
+    box: tuple[float, float, float, float], radius: float,
+) -> tuple[list[tuple[float, float, float, float]], list[str]]:
+    """Lines through a dot for the dates and distances it could have.
+
+    ends and box are (left, top, right, bottom). Lines stop at the box, with an
+    arrow to show that they continue. Lines hidden by the dot are left out.
+    Returns the lines, as (x1, y1, x2, y2), and the arrows, as SVG paths.
+    """
+    x1, y1 = max(ends[0], box[0]), max(ends[1], box[1])
+    x2, y2 = min(ends[2], box[2]), min(ends[3], box[3])
+    lines, arrows = [], []
+    if max(px - x1, x2 - px) > radius + 1:
+        lines.append((x1, py, x2, py))
+        if ends[0] < box[0]:
+            arrows.append(f"M{x1 + 5:.1f} {py - 4:.1f}l-5 4 5 4")
+        if ends[2] > box[2]:
+            arrows.append(f"M{x2 - 5:.1f} {py - 4:.1f}l5 4 -5 4")
+    if max(py - y1, y2 - py) > radius + 1:
+        lines.append((px, y1, px, y2))
+        if ends[1] < box[1]:
+            arrows.append(f"M{px - 4:.1f} {y1 + 5:.1f}l4 -5 4 5")
+    return lines, arrows
 
 
 def sky_chart(points: list[Point], closest: Point, fetch: Fetch, now: datetime) -> str:
@@ -202,6 +249,7 @@ def sky_chart(points: list[Point], closest: Point, fetch: Fetch, now: datetime) 
     top = max(math.ceil(max(moon_distances(p.dist_au) for p in points) / 5) * 5, 5)
     start = datetime.combine(fetch.window_start, datetime.min.time(), timezone.utc)
     window_days = (fetch.window_end - fetch.window_start).days
+    has_arrows = False
     svgs = []
     for width in CHART_WIDTHS:
         height = 400 if width < 700 else 460
@@ -240,21 +288,47 @@ def sky_chart(points: list[Point], closest: Point, fetch: Fetch, now: datetime) 
             )
             for p in points
         }
+        dots, all_lines = [], []
         for point in points:
             moment = utc_time(point.jd)
             px, py = spots[point.approach_id]
             is_closest = point is closest
-            css = "pt" + (" closest" if is_closest else "") + (" passed" if moment < now else "")
-            tip = f"{format_moon(point.dist_au)} Moon distances\n{name_of(point)}\n{format_when(point)}"
-            parts.append(
+            radius = 8 if is_closest else 5.5
+            state = (" closest" if is_closest else "") + (" passed" if moment < now else "")
+            css = "pt" + state
+
+            spare = timedelta(minutes=point.t_sigma_minutes)
+            ends = (
+                x(moment - spare), y(moon_distances(point.dist_max_au)),
+                x(moment + spare), y(moon_distances(point.dist_min_au)),
+            )
+            lines, arrows = range_lines(px, py, ends, (left, upper - 8, right, lower), radius)
+            has_arrows = has_arrows or bool(arrows)
+            all_lines += lines
+            if lines:
+                path = [f"M{a:.1f} {b:.1f}L{c:.1f} {d:.1f}" for a, b, c, d in lines] + arrows
+                parts.append(f'<path class="spread{state}" d="{"".join(path)}"/>')
+
+            possible = format_range(point)
+            when = format_when(point)
+            if point.t_sigma_minutes > 1:
+                when += f", {format_time_range(point.t_sigma_minutes)}"
+            tip = "\n".join([
+                f"{format_moon(point.dist_au)} Moon distances",
+                *([f"Could be {possible}"] if possible else []),
+                name_of(point),
+                when,
+            ])
+            dots.append(
                 f'<a class="{css}" href="approach/{point.approach_id}.html"'
                 f' data-tip="{escape(tip)}" aria-label="{escape(tip.replace(chr(10), ", "))}">'
                 f'<circle class="hit" cx="{px:.1f}" cy="{py:.1f}" r="12"/>'
-                f'<circle class="mark" cx="{px:.1f}" cy="{py:.1f}" r="{8 if is_closest else 5.5}"/></a>'
+                f'<circle class="mark" cx="{px:.1f}" cy="{py:.1f}" r="{radius}"/></a>'
             )
+        parts += dots  # on top of every line
         closest_spot = spots.pop(closest.approach_id)
         name = name_of(closest)
-        text_x, text_y = label_spot(*closest_spot, name, list(spots.values()), left, right)
+        text_x, text_y = label_spot(*closest_spot, name, list(spots.values()), left, right, all_lines)
         if closest_spot[1] - text_y > 20:  # above the dot, so join them up
             parts.append(
                 f'<line class="leader" x1="{closest_spot[0]:.1f}" x2="{closest_spot[0]:.1f}"'
@@ -262,7 +336,10 @@ def sky_chart(points: list[Point], closest: Point, fetch: Fetch, now: datetime) 
             )
         parts.append(f'<text class="name" x="{text_x:.1f}" y="{text_y:.1f}">{escape(name)}</text>')
         svgs.append(_svg(width, height, "Approaches by date and distance", parts))
-    return f'<div class="chart">{"".join(svgs)}</div>'
+    note = "The lines show the dates and distances each approach could have."
+    if has_arrows:
+        note += " An arrow means the range continues beyond the chart."
+    return f'<div class="chart">{"".join(svgs)}</div><p class="chart-note">{note}</p>'
 
 
 def history_chart(points: list[Point]) -> str:
@@ -306,11 +383,12 @@ def history_chart(points: list[Point]) -> str:
         parts.append(f'<polygon class="range" points="{" ".join(upper_edge + lower_edge[::-1])}"/>')
         parts.append(f'<polyline class="trend" points="{" ".join(line)}"/>')
         for point, px, value in zip(points, xs, values):
-            tip = (
-                f"{format_moon(point.dist_au)} Moon distances\n"
-                f"Range {format_moon(point.dist_min_au)} to {format_moon(point.dist_max_au)}\n"
-                f"Predicted on {format_day(point.fetch_date)}"
-            )
+            possible = format_range(point)
+            tip = "\n".join([
+                f"{format_moon(point.dist_au)} Moon distances",
+                *([f"Could be {possible}"] if possible else []),
+                f"Predicted on {format_day(point.fetch_date)}",
+            ])
             parts.append(
                 f'<g class="pt" tabindex="0" role="img" data-tip="{escape(tip)}"'
                 f' aria-label="{escape(tip.replace(chr(10), ", "))}">'
@@ -356,19 +434,31 @@ def when_cell(point: Point) -> str:
 
 
 def distance_cell(point: Point) -> str:
-    return (
-        f"{format_moon(point.dist_au)}"
-        f"<small>{format_moon(point.dist_min_au)} to {format_moon(point.dist_max_au)}</small>"
-    )
+    possible = format_range(point)
+    return format_moon(point.dist_au) + (f"<small>{possible}</small>" if possible else "")
 
 
-def page(title: str, body: str, fetch: Fetch, root: str = "") -> str:
+def page(
+    title: str, description: str, body: str, fetch: Fetch, path: str = "", root: str = ""
+) -> str:
+    """path is the page's own address within the site. root leads back to the main page."""
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{escape(title)}</title>
+<meta name="description" content="{escape(description)}">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Asteroid tracker">
+<meta property="og:title" content="{escape(title)}">
+<meta property="og:description" content="{escape(description)}">
+<meta property="og:url" content="{SITE_URL}{path}">
+<meta property="og:image" content="{SITE_URL}preview.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Dots at different heights above a line for Earth, under the title Asteroid tracker">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="stylesheet" href="{root}style.css">
 </head>
 <body>
@@ -378,8 +468,10 @@ def page(title: str, body: str, fetch: Fetch, root: str = "") -> str:
 <a href="https://ssd-api.jpl.nasa.gov/doc/cad.html">NASA/JPL close-approach data</a> and
 cover near-Earth objects passing within 0.05 au, or {format_moon(0.05)} Moon distances. One Moon
 distance is {KM_PER_MOON_DISTANCE:,} km.</p>
-<p>Ranges for time and distance are NASA's 3-sigma uncertainty. Sizes are estimates made here from
+<p>Ranges for time and distance are NASA's 3-sigma uncertainty. A distance range is left out
+when both ends round to the same number. Sizes are estimates made here from
 brightness, assuming the surface reflects 5% to 25% of sunlight.</p>
+<p>The <a href="https://github.com/Afohtim/asteroid-approach">code for this site</a> is on GitHub.</p>
 </footer>
 <script src="{root}page.js"></script>
 </body>
@@ -427,7 +519,12 @@ def index_page(fetch: Fetch, points: list[Point], changes: Changes | None, now: 
 {table(["Date", "Object", "Moon distances", "Speed", "Estimated size"], rows)}
 </section>
 </main>"""
-    return page("Asteroid tracker", body, fetch)
+    # No names or dates, because apps keep a link's preview long after sharing.
+    description = (
+        "Asteroids and comets passing close to Earth in the next 60 days,"
+        " and how NASA's predictions for them change. Updated daily."
+    )
+    return page("Asteroid tracker", description, body, fetch)
 
 
 def changes_section(changes: Changes | None) -> str:
@@ -510,6 +607,8 @@ def approach_page(
     else:
         status = "Passes Earth on"
 
+    summary = f"{status} {format_when(latest)}, at {format_moon(latest.dist_au)} Moon distances."
+
     if len(points) > 1:
         trend = f"""<h2>How the predicted distance changed</h2>
 <p class="note">The line is the predicted distance on each day it was fetched. The band is the range it could be in.</p>
@@ -522,17 +621,19 @@ def approach_page(
         ("", [format_day(p.fetch_date), when_cell(p), distance_cell(p), escape(p.orbit_id)])
         for p in reversed(points)
     ]
+    possible = format_range(latest)
+    distance_range = f"<small>{possible} Moon distances</small>" if possible else ""
     nasa = f"https://ssd.jpl.nasa.gov/tools/sbdb_lookup.html#/?sstr={quote(latest.des)}"
     body = f"""<header class="sky">
 <p><a href="../index.html">All approaches</a></p>
 {stale_notice(fetch)}
 <h1>{name}</h1>
-<p>{status} {format_when(latest)}, at {format_moon(latest.dist_au)} Moon distances.</p>
+<p>{summary}</p>
 </header>
 <main>
 <section class="raised">
 <dl>
-<div><dt>Distance</dt><dd>{format_km(latest.dist_au)}<small>{format_moon(latest.dist_min_au)} to {format_moon(latest.dist_max_au)} Moon distances</small></dd></div>
+<div><dt>Distance</dt><dd>{format_km(latest.dist_au)}{distance_range}</dd></div>
 <div><dt>Timing uncertainty</dt><dd>{format_time_range(latest.t_sigma_minutes)}</dd></div>
 <div><dt>Speed past Earth</dt><dd>{latest.v_rel_km_s:.1f} km/s</dd></div>
 <div><dt>Estimated size</dt><dd>{format_size(latest.h_mag)}</dd></div>
@@ -547,7 +648,8 @@ def approach_page(
 <p class="note" style="margin-top:20px"><a href="{escape(nasa)}">See {name} in NASA's database</a></p>
 </section>
 </main>"""
-    return page(f"{name_of(latest)} approach", body, fetch, root="../")
+    path = f"approach/{latest.approach_id}.html"
+    return page(f"{name_of(latest)} approach", summary, body, fetch, path, root="../")
 
 
 # --- Building ---
