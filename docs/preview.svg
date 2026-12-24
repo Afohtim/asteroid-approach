@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" font-family="system-ui, -apple-system, Helvetica, Arial, sans-serif">
+<defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0c0a1f"/><stop offset=".45" stop-color="#14122b"/><stop offset="1" stop-color="#262052"/></linearGradient></defs>
+<rect width="1200" height="630" fill="url(#sky)"/>
+<text x="70" y="140" fill="#f0eefb" font-size="92" font-weight="600" letter-spacing="-2">Asteroid tracker</text>
+<text x="70" y="200" fill="#b4afd4" font-size="35">Close passes of Earth in the next 60 days,</text>
+<text x="70" y="246" fill="#b4afd4" font-size="35">and how NASA's predictions change</text>
+<line x1="70" x2="1130" y1="547" y2="547" stroke="#b4afd4" stroke-width="2.5" stroke-dasharray="10 7"/>
+<line x1="70" x2="1130" y1="560" y2="560" stroke="#6aabf1" stroke-width="6"/>
+<text x="70" y="600" fill="#6aabf1" font-size="26">Earth</text>
+<circle cx="70" cy="361" r="9" fill="#9887ef" stroke="#14122b" stroke-width="3"/>
+<circle cx="76" cy="310" r="9" fill="#9887ef" stroke="#14122b" stroke-width="3"/>
+<circle cx="102" cy="383" r="9" fill="#9887ef" stroke="#14122b" stroke-width="3"/>
+<circle cx="109" cy="317" r="9" fill="#9887ef" stroke="#14122b" stroke-width="3"/>
+<circle cx="120" cy="359" r="9" fill="#9887ef" stroke="#14122b" stroke-width="3"/>
+<circle cx="133" cy="383" r="9" fill="#9887ef" stroke="#14122b" stroke-width="3"/>
+<circle cx="146" cy="350" r="9" fill="#9887ef" stroke="#14122b" stroke-width="3"/>
+<circle cx="147" cy="366" r="9" fill="#9887ef" stroke="#14122b" stroke-width="3"/>
+<circle cx="165" cy="311" r="9" fill="#9887ef" stroke="#14122b" stroke-width="3"/>
+<circle cx="180" cy="462" r="9" fill="#9887ef" stroke="#14122b" stroke-width="3"/>
+<circle cx="237" cy="347" r="9" fill="#9887ef" stroke="#14122b" stroke-width="3"/>
+<circle cx="257" cy="532" r="9" fill="#9887ef" stroke="#14122b" stroke-width="3"/>
+<circle cx="282" cy="331" r="9" fill="#9887ef" stroke="#14122b" stroke-width="3"/>
+<circle cx="284" cy="425" r="9" fill="#9887ef" stroke="#14122b" stroke-width="3"/>
+<circle cx="435" cy="448" r="9" fill="#9887ef" stroke="#14122b" stroke-width="3"/>
+<circle cx="438" cy="451" r="9" fill="#9887ef" stroke="#14122b" stroke-width="3"/>
+<circle cx="483" cy="354" r="9" fill="#9887ef" stroke="#14122b" stroke-width="3"/>
+<circle cx="506" cy="475" r="9" fill="#9887ef" stroke="#14122b" stroke-width="3"/>
+<circle cx="509" cy="392" r="9" fill="#9887ef" stroke="#14122b" stroke-width="3"/>
+<circle cx="590" cy="489" r="9" fill="#9887ef" stroke="#14122b" stroke-width="3"/>
+<circle cx="591" cy="512" r="9" fill="#9887ef" stroke="#14122b" stroke-width="3"/>
+<circle cx="616" cy="318" r="9" fill="#9887ef" stroke="#14122b" stroke-width="3"/>
+<circle cx="671" cy="362" r="9" fill="#9887ef" stroke="#14122b" stroke-width="3"/>
+<circle cx="706" cy="461" r="9" fill="#9887ef" stroke="#14122b" stroke-width="3"/>
+<circle cx="752" cy="370" r="9" fill="#9887ef" stroke="#14122b" stroke-width="3"/>
+<circle cx="756" cy="387" r="9" fill="#9887ef" stroke="#14122b" stroke-width="3"/>
+<circle cx="817" cy="476" r="9" fill="#9887ef" stroke="#14122b" stroke-width="3"/>
+<circle cx="991" cy="416" r="9" fill="#9887ef" stroke="#14122b" stroke-width="3"/>
+<circle cx="1003" cy="512" r="9" fill="#9887ef" stroke="#14122b" stroke-width="3"/>
+<circle cx="1128" cy="307" r="9" fill="#9887ef" stroke="#14122b" stroke-width="3"/>
+<circle cx="130" cy="530" r="13" fill="#e76624" stroke="#14122b" stroke-width="3"/></svg>

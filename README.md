@@ -84,7 +84,11 @@ DATABASE_URL=postgresql://localhost/asteroid .venv/bin/python build_site.py
 
 `scheduling/publish_site.sh` copies the built pages to the public repository
 `Afohtim/asteroid-site`. Only the contents of `site/` are sent. `site-publish/` is
-its working copy. Do not edit it, or the repository on GitHub, by hand.
+its working copy. Do not edit it, or the repository on GitHub, by hand. That
+repository's README is `site_assets/README.md`.
+
+`site_assets/preview.png` is the picture shown when a link to the site is shared. It is
+`docs/preview.svg` saved as a 1200 by 630 PNG.
 
 ## Tests
 
