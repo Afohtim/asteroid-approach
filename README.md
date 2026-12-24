@@ -3,17 +3,21 @@
 Stores NASA/JPL close-approach predictions every day, to show how they change.
 
 A `launchd` job runs `scheduling/run_daily.sh` at 10:00, 15:00, 20:00 and at
-login. It fetches the next 60 days, saves them to the `asteroid` database and
-backs the database up. The log is `~/Library/Logs/asteroid/fetch.log`.
+login. It fetches the next 60 days, saves them to the `asteroid` database, backs
+the database up and uploads the backup to GitHub. The log is `~/Library/Logs/asteroid/fetch.log`.
 
 Run the tests with `.venv/bin/pytest`. They need PostgreSQL running and a
 database called `asteroid_test`.
 
 ## Backups
 
-Backups are in `~/Backups/asteroid`, one file per UTC day. The newest 30 are
-kept, plus the first one of every month. They are on the same disk as the
-database, so they do not protect against losing the Mac.
+- **On this Mac:** `~/Backups/asteroid` has one file per UTC day. The newest 30
+  are kept, plus the first one of every month.
+- **On GitHub:** the private repository `Afohtim/asteroid-backups` has the newest
+  backup as `asteroid.sql`. Its Git history keeps every earlier upload. If an
+  upload fails, the next run sends whatever is waiting.
+
+`~/Backups/asteroid-github` is the working copy used for uploads. Do not edit it.
 
 ## Restoring a backup
 
@@ -32,6 +36,17 @@ These steps put the backup in a new database and keep the current one.
    createdb -h localhost asteroid_restored
    pg_restore -h localhost --exit-on-error -d asteroid_restored ~/Backups/asteroid/asteroid-YYYY-MM-DD.dump
    ```
+
+   Or, if the local backups are gone, use the copy on GitHub:
+
+   ```bash
+   git clone git@github.com:Afohtim/asteroid-backups.git ~/asteroid-restore
+   createdb -h localhost asteroid_restored
+   psql -h localhost -d asteroid_restored -v ON_ERROR_STOP=1 --single-transaction -f ~/asteroid-restore/asteroid.sql
+   ```
+
+   For an earlier version, find its commit with `git log` in that folder, then
+   run `git checkout <commit>` before the `psql` command.
 
 3. Check that it has the days you expect:
 
