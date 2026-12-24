@@ -10,6 +10,7 @@ from site_data import (
     Arrival,
     Departure,
     _midnight_jd,
+    daily_positions,
     directions,
     history,
     latest_changes,
@@ -17,7 +18,14 @@ from site_data import (
     predictions_in,
 )
 from horizons_api import SkyPosition
-from sky_store import missing_paths, path_times, save_path
+from sky_store import (
+    daily_times,
+    missing_daily,
+    missing_paths,
+    path_times,
+    save_daily,
+    save_path,
+)
 from store import save_fetch
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -237,3 +245,23 @@ def test_direction_with_extra_decimals_in_the_time(conn):
     save(conn, day(1), replace(STEADY, jd=STEADY.jd + Decimal("0.00000000012345")))
     save_paths(conn, 40)
     assert len(directions(conn)) == 1
+
+
+def test_daily_positions_are_in_order_and_match_the_prediction(conn):
+    save(conn, day(1), STEADY, on(day(5)))
+    for path in missing_daily(conn):
+        save_daily(conn, path, [
+            SkyPosition(jd, Decimal(1), Decimal(2), Decimal("0.03"), "Cep", None, None)
+            for jd in daily_times(path.first_day, path.closest_jd)[::-1]
+        ])
+    [latest] = latest_fetches(conn, limit=1)
+    found = daily_positions(conn, latest)
+    assert len(found) == 2
+    for rows in found.values():
+        assert [r.jd for r in rows] == sorted(r.jd for r in rows)
+        assert rows[0].jd == _midnight_jd(day(1))
+
+    # The saved positions are for the old orbit, so they are not used for the new one.
+    save(conn, day(2), replace(STEADY, orbit_id="99"), on(day(5)))
+    [latest] = latest_fetches(conn, limit=1)
+    assert len(daily_positions(conn, latest)) == 1

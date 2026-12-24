@@ -23,10 +23,12 @@ A `launchd` job runs `scheduling/run_daily.sh` at 10:00, 15:00, 20:00 and at log
    the same day replaces that day's data. If the match for an object is unclear, that
    object is skipped and logged, and everything else is saved.
 3. Ask [JPL Horizons](https://ssd-api.jpl.nasa.gov/doc/horizons.html) where each new or
-   changed approach is in the sky, from a day before its closest moment to a day after.
+   changed approach is in the sky, from a day before its closest moment to a day after,
+   and once a day until 60 days after it.
 4. Back up the database on this Mac and to a private GitHub repository. See
    [Backups and restoring](docs/backups.md).
-5. Build the website as plain HTML files, and publish them with GitHub Pages.
+5. Build the website as plain HTML files, and publish them with GitHub Pages. Its map
+   places the Moon with a short formula, which the tests check against NASA's positions.
 
 If a later step fails, the fetch is still saved and the other steps still run, except
 that a failed backup is not uploaded and a failed site build is not published. Each
@@ -102,6 +104,9 @@ repository's README is `site_assets/README.md`.
 
 Run the tests with `.venv/bin/pytest`. They need PostgreSQL running and a
 database called `asteroid_test`.
+
+The test of the map's date slider also needs [Node.js](https://nodejs.org), and is
+skipped without it.
 
 The scripts look for PostgreSQL's commands where Homebrew puts them. Set `PG_BIN` if
 they are somewhere else, and `TEST_DATABASE_URL` if the test database needs a

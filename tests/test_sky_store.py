@@ -8,7 +8,15 @@ import pytest
 
 from cad_api import CadResponse, parse_response
 from horizons_api import SkyPosition
-from sky_store import missing_paths, path_times, save_path
+from sky_store import (
+    daily_times,
+    missing_daily,
+    missing_paths,
+    path_times,
+    remove_old_daily,
+    save_daily,
+    save_path,
+)
 from store import save_fetch
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -32,6 +40,10 @@ def save(conn, day, *predictions):
 
 
 def made_up_path(closest_jd):
+    return made_up(path_times(closest_jd))
+
+
+def made_up(times):
     return [
         SkyPosition(
             jd=jd,
@@ -42,7 +54,7 @@ def made_up_path(closest_jd):
             uncertainty_arcsec=None,
             magnitude=Decimal("19.723"),
         )
-        for jd in path_times(closest_jd)
+        for jd in times
     ]
 
 
@@ -141,3 +153,91 @@ def test_failed_save_leaves_nothing_behind(conn):
         save_path(conn, path, positions)
     assert count(conn) == 0
     assert missing_paths(conn) == [path]
+
+
+# --- Daily positions ---
+
+
+def fill_daily(conn):
+    missing = missing_daily(conn)
+    for path in missing:
+        save_daily(conn, path, made_up(daily_times(path.first_day, path.closest_jd)))
+    return [path.des for path in missing]
+
+
+def daily(conn):
+    """The orbit, first time and number of days saved for each object."""
+    return conn.execute(
+        "SELECT a.des, d.orbit_id, min(d.jd), count(*) FROM daily_positions d"
+        " JOIN approaches a ON a.id = d.approach_id GROUP BY 1, 2 ORDER BY min(d.closest_jd)"
+    ).fetchall()
+
+
+def test_daily_times():
+    times = daily_times(DAY_1, Decimal("2461401.920323138"))
+    assert times[0] == Decimal("2461398.5")  # the start of 24 December
+    assert times[1] - times[0] == 1
+    assert times[-1] == Decimal("2461462.5")  # the first midnight 60 days after closest
+    # Whatever day the map is built before the closest moment, 60 days are covered.
+    assert times[-1] >= Decimal("2461401.5") + 60
+
+
+def test_daily_positions_are_saved_and_committed(conn, connect):
+    save(conn, DAY_1, *REAL)
+    assert len(fill_daily(conn)) == 31
+    assert missing_daily(conn) == []
+    assert len(daily(connect())) == 31
+    row = conn.execute(
+        "SELECT orbit_id, closest_jd, jd, ra_deg, dec_deg, distance_au, uncertainty_arcsec"
+        " FROM daily_positions ORDER BY closest_jd, jd LIMIT 1"
+    ).fetchone()
+    first = min(REAL, key=lambda p: p.jd)
+    assert row == (
+        first.orbit_id, first.jd, Decimal("2461398.5"), Decimal("350.039433135"),
+        Decimal("-70.378579962"), Decimal("0.00363141984376"), None,
+    )
+
+
+def test_unchanged_daily_positions_are_not_requested_again(conn):
+    save(conn, DAY_1, BASE, OTHER)
+    fill_daily(conn)
+    before = daily(conn)
+    save(conn, DAY_2, BASE, OTHER)
+    remove_old_daily(conn)
+    assert missing_daily(conn) == []
+    assert daily(conn) == before
+
+
+@pytest.mark.parametrize("change", [{"orbit_id": "99"}, {"jd": OTHER.jd - Decimal("0.01")}])
+def test_changed_prediction_replaces_its_daily_positions(conn, change):
+    save(conn, DAY_1, BASE, OTHER)
+    fill_daily(conn)
+    [first, second] = daily(conn)
+    newer = replace(OTHER, **change)
+    save(conn, DAY_2, BASE, newer)
+    assert fill_daily(conn) == ["2026 AA"]
+    # One day fewer, because it now starts on the second day.
+    assert daily(conn) == [first, ("2026 AA", newer.orbit_id, second[2] + 1, second[3] - 1)]
+
+
+def test_daily_positions_go_when_an_approach_leaves(conn):
+    save(conn, DAY_1, BASE, OTHER)
+    fill(conn)
+    fill_daily(conn)
+    save(conn, DAY_2, OTHER)
+    remove_old_daily(conn)
+    assert [row[0] for row in daily(conn)] == ["2026 AA"]
+    assert count(conn) == 2 * 17  # the detailed paths stay
+
+
+def test_failed_daily_save_keeps_the_old_positions(conn):
+    save(conn, DAY_1, BASE)
+    fill_daily(conn)
+    before = daily(conn)
+    save(conn, DAY_2, replace(BASE, orbit_id="99"))
+    [path] = missing_daily(conn)
+    positions = made_up(daily_times(path.first_day, path.closest_jd))
+    positions[-1] = replace(positions[-1], dec_deg=Decimal("91"))
+    with pytest.raises(psycopg.errors.CheckViolation):
+        save_daily(conn, path, positions)
+    assert daily(conn) == before

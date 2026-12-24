@@ -3,12 +3,14 @@
 Usage: DATABASE_URL=postgresql://localhost/asteroid python build_site.py
 """
 
+import json
 import math
 import os
 import re
 import shutil
 import sys
 import tempfile
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from html import escape
 from pathlib import Path
@@ -17,14 +19,17 @@ from urllib.parse import quote
 import psycopg
 
 from constellations import NAMES as CONSTELLATIONS
+from ecliptic import Place, between, moon, place
 from site_data import (
     Arrival,
     Changes,
+    DailyPosition,
     Departure,
     Direction,
     Fetch,
     Move,
     Point,
+    daily_positions,
     departure_reason,
     directions,
     history,
@@ -59,6 +64,13 @@ BRIGHTEST, DARKEST = 0.25, 0.05
 CHART_WIDTHS = (340, 500, 740, 1100)  # matches the breakpoints in style.css
 SHIFTS_SHOWN = 5
 
+MAP_WIDTHS = (340, 500, 740)
+MAP_REACH = 25  # Moon distances from Earth to the edge. Every approach passes within 19.5
+MAP_RINGS = (5, 10, 15, 20)
+ARROW_DAYS = 2
+SLIDER_DAYS = 60
+SLIDER_STEP = 0.25
+
 ARRIVAL_TEXT = {
     Arrival.ENTERED_WINDOW: "Now within the next 60 days",
     Arrival.NEWLY_PREDICTED: "Newly predicted",
@@ -84,7 +96,11 @@ def moon_distances(au) -> float:
 
 
 def format_moon(au) -> str:
-    value = moon_distances(au)
+    return format_distance(moon_distances(au))
+
+
+def format_distance(value: float) -> str:
+    """For a number of Moon distances."""
     return f"{value:.2f}" if abs(value) < 10 else f"{value:.1f}"
 
 
@@ -103,6 +119,11 @@ def format_km(au) -> str:
 
 def utc_time(jd) -> datetime:
     return J2000 + timedelta(days=float(jd - J2000_JD)) - TDB_MINUS_UTC
+
+
+def julian_date(moment: datetime) -> float:
+    """The reverse of utc_time."""
+    return J2000_JD + (moment + TDB_MINUS_UTC - J2000) / timedelta(days=1)
 
 
 def format_day(day: date) -> str:
@@ -427,6 +448,326 @@ def history_chart(points: list[Point]) -> str:
     return f'<div class="chart">{"".join(svgs)}</div>'
 
 
+@dataclass(frozen=True)
+class MapObject:
+    """An approach whose place is known well enough to draw. In Moon distances."""
+
+    point: Point
+    now: Place
+    error_deg: float
+    ahead: list[Place]      # from now until ARROW_DAYS later
+    passed: bool
+    closest: Place | None   # None when its direction then is too uncertain
+    track: list[Place]      # from now to the closest moment. Empty once it has passed
+
+    @property
+    def on_map(self) -> bool:
+        return math.hypot(*self.now[:2]) <= MAP_REACH
+
+
+def direction_error(position: DailyPosition | Direction) -> float:
+    """In degrees. Unknown counts as anywhere in the sky."""
+    if position.uncertainty_arcsec is None:
+        return 180
+    return float(position.uncertainty_arcsec) / 3600
+
+
+def closest_place(point: Point, direction: Direction | None) -> Place | None:
+    if direction is None or direction_error(direction) > MAX_DIRECTION_ERROR_DEG:
+        return None
+    return place(direction.ra_deg, direction.dec_deg, moon_distances(point.dist_au))
+
+
+def map_object(
+    point: Point, daily: list[DailyPosition], direction: Direction | None, now: datetime
+) -> MapObject | float | None:
+    """Where to draw an approach. If that is too uncertain, how far off it could be
+    in degrees. None if there are no positions for this moment."""
+    moments = [float(p.jd) for p in daily]
+    places = [place(p.ra_deg, p.dec_deg, moon_distances(p.distance_au)) for p in daily]
+
+    def day_of(jd):
+        return next((n for n in range(len(daily) - 1) if moments[n] <= jd <= moments[n + 1]), None)
+
+    def at(jd):
+        # Straight lines are close enough: within 0.003 Moon distances when checked.
+        day = day_of(jd)
+        return between(places[day], places[day + 1], jd - moments[day])
+
+    def path(start, end):
+        """The saved places on the way from start to end."""
+        return [p for jd, p in zip(moments, places) if start < jd < end]
+
+    today = julian_date(now)
+    day = day_of(today)
+    if day is None:
+        return None
+    error = max(direction_error(p) for p in daily[day:day + 2])
+    if error > MAX_DIRECTION_ERROR_DEG:
+        return error
+    here = at(today)
+    later = min(today + ARROW_DAYS, moments[-1])
+    closest = closest_place(point, direction)
+    passed = float(point.jd) < today
+    return MapObject(
+        point=point,
+        now=here,
+        error_deg=error,
+        ahead=[here, *path(today, later), at(later)],
+        passed=passed,
+        closest=closest,
+        track=[here, *path(today, float(point.jd)), closest] if closest and not passed else [],
+    )
+
+
+def format_height(position: Place) -> str:
+    return f"{format_distance(abs(position[2]))} {'above' if position[2] >= 0 else 'below'}"
+
+
+def free_label_spot(
+    px: float, py: float, radius: float, text: str,
+    taken: list[tuple[float, float, float, float]], width: float, corners: bool = True,
+) -> tuple[float, float, float, float] | None:
+    """A box beside a dot for its label, as (left, top, right, bottom).
+
+    None if every box would cover something in taken or leave the drawing. Corners
+    are farther from the dot, so without them it is clearer whose label it is.
+    """
+    long, high, gap = len(text) * 7.6, 14, radius + 4
+    beside = [
+        (px + gap, py - high / 2),
+        (px - gap - long, py - high / 2),
+        (px - long / 2, py - gap - high),
+        (px - long / 2, py + gap),
+    ]
+    at_corners = [
+        (px + gap * 0.7, py - gap - high / 2),
+        (px + gap * 0.7, py + gap - high / 2),
+        (px - gap * 0.7 - long, py - gap - high / 2),
+        (px - gap * 0.7 - long, py + gap - high / 2),
+    ]
+    for left, top in beside + at_corners if corners else beside:
+        right, bottom = left + long, top + high
+        inside = left >= 0 and right <= width and top >= 0 and bottom <= width
+        if inside and not any(
+            left < x2 and right > x1 and top < y2 and bottom > y1 for x1, y1, x2, y2 in taken
+        ):
+            return left, top, right, bottom
+    return None
+
+
+def ring_label_spots(
+    middle: float, radii: list[float], taken: list[tuple[float, float, float, float]]
+) -> list[tuple[float, float]]:
+    """One spot on each ring, all in the same direction, where the fewest are covered."""
+
+    def spots(degrees):
+        angle = math.radians(degrees)
+        return [(middle + r * math.cos(angle), middle + r * math.sin(angle)) for r in radii]
+
+    def covered(degrees):
+        return sum(
+            x1 < px + 9 and x2 > px - 9 and y1 < py + 9 and y2 > py - 9
+            for px, py in spots(degrees)
+            for x1, y1, x2, y2 in taken
+        )
+
+    return spots(min(range(-90, 270, 10), key=covered))  # straight up if that is free
+
+
+def map_chart(objects: list[MapObject], highlight: Point, now: datetime) -> str:
+    """Looking down on the plane of Earth's orbit, with Earth in the middle."""
+    # The highlighted one comes last, on top, but is the first to get its label.
+    objects = sorted(objects, key=lambda o: (o.point is highlight, -math.hypot(*o.now[:2])))
+    moon_now = tuple(km / KM_PER_MOON_DISTANCE for km in moon(julian_date(now)))
+    svgs = []
+    for width in MAP_WIDTHS:
+        middle = width / 2
+        edge = middle - 4
+        small = width < 500
+
+        def spot(position):
+            scale = edge / MAP_REACH
+            return middle + position[0] * scale, middle - position[1] * scale
+
+        def line(places):
+            return "M" + "L".join("{:.1f} {:.1f}".format(*spot(p)) for p in places)
+
+        def around(px, py, size):
+            return px - size, py - size, px + size, py + size
+
+        parts = [
+            f'<clipPath id="map-{width}"><circle cx="{middle}" cy="{middle}" r="{edge}"/></clipPath>',
+            f'<circle class="map-edge" cx="{middle}" cy="{middle}" r="{edge}"/>',
+        ]
+        # Names should not cross the edge.
+        taken = [
+            around(middle + edge * math.cos(n / 60), middle + edge * math.sin(n / 60), 1)
+            for n in range(377)
+        ]
+        for ring in MAP_RINGS:
+            radius = edge * ring / MAP_REACH
+            parts.append(
+                f'<circle class="map-ring" cx="{middle}" cy="{middle}" r="{radius:.1f}"/>'
+            )
+        parts.append(
+            f'<circle class="map-moon-orbit" cx="{middle}" cy="{middle}" r="{edge / MAP_REACH:.1f}"/>'
+        )
+
+        moving, marks, labels = [], [], []
+        for item in objects:
+            is_highlight = item.point is highlight
+            css = " closest" if is_highlight else ""
+            css += " below" if item.now[2] < 0 else ""
+            css += " passed" if item.passed else ""
+            radius = 7 if is_highlight else 4.5 if small else 5.5
+            px, py = spot(item.now)
+            lines = []
+            if item.track:
+                lines.append(f'<path class="map-track" d="{line(item.track)}"/>')
+            if item.closest and (item.on_map or not item.passed):
+                qx, qy = spot(item.closest)
+                lines.append(
+                    f'<path class="map-cross" d="M{qx - 4:.1f} {qy - 4:.1f}l8 8m0 -8l-8 8"/>'
+                )
+                taken.append(around(qx, qy, 5))
+            if item.on_map:
+                (ax, ay), (bx, by) = spot(item.ahead[-2]), spot(item.ahead[-1])
+                turn = math.degrees(math.atan2(by - ay, bx - ax))
+                lines.append(
+                    f'<path class="map-arrow" d="{line(item.ahead)}"/>'
+                    f'<path class="map-head" d="M2 0L-7 -4.5L-7 4.5Z"'
+                    f' transform="translate({bx:.1f} {by:.1f}) rotate({turn:.0f})"/>'
+                )
+                mark = f'<circle class="mark" cx="{px:.1f}" cy="{py:.1f}" r="{radius}"/>'
+            else:
+                angle = math.atan2(py - middle, px - middle)
+                px = middle + (edge - 10) * math.cos(angle)
+                py = middle + (edge - 10) * math.sin(angle)
+                mark = (
+                    '<path class="mark" d="M8 0L-5 -6.5L-5 6.5Z"'
+                    f' transform="translate({px:.1f} {py:.1f}) rotate({math.degrees(angle):.0f})"/>'
+                )
+            taken.append(around(px, py, radius + 2))
+            if item.on_map or not item.passed:
+                labels.append((px, py, radius, name_of(item.point), is_highlight))
+            number = item.point.approach_id
+            moving.append(f'<g class="map-lines{css}" data-lines="{number}">{"".join(lines)}</g>')
+            tip = map_tip(item)
+            marks.append(
+                f'<a class="pt{css}" href="approach/{number}.html" data-id="{number}"'
+                f' data-tip="{escape(tip)}" aria-label="{escape(tip.replace(chr(10), ", "))}">'
+                f'<circle class="hit" cx="{px:.1f}" cy="{py:.1f}" r="12"/>{mark}</a>'
+            )
+
+        moon_x, moon_y = spot(moon_now)
+        taken += [around(middle, middle, 6), around(moon_x, moon_y, 5)]
+        ring_spots = ring_label_spots(middle, [edge * r / MAP_REACH for r in MAP_RINGS], taken)
+        for ring, (px, py) in zip(MAP_RINGS, ring_spots):
+            taken.append(around(px, py, 9))
+            parts.append(
+                f'<text class="map-name" data-ring x="{px:.1f}" y="{py + 4.5:.1f}"'
+                f' text-anchor="middle">{ring}</text>'
+            )
+        # map.js replaces everything in this group.
+        parts.append(f'<g class="map-moving"><g clip-path="url(#map-{width})">{"".join(moving)}</g>')
+        parts.append(
+            f'<circle class="map-earth" cx="{middle}" cy="{middle}" r="{4 if small else 5}"/>'
+            f'<circle class="map-moon" cx="{moon_x:.1f}" cy="{moon_y:.1f}" r="{2.5 if small else 3.5}"/>'
+        )
+        parts += marks
+        for px, py, radius, name, is_highlight in reversed(labels):
+            box = free_label_spot(px, py, radius, name, taken, width, corners=not small)
+            if box:
+                taken.append(box)
+                parts.append(
+                    f'<text class="map-name{" closest" if is_highlight else ""}"'
+                    f' x="{(box[0] + box[2]) / 2:.1f}" y="{box[3] - 3:.1f}"'
+                    f' text-anchor="middle">{escape(name)}</text>'
+                )
+        parts.append("</g>")
+        svgs.append(_svg(width, width, "Approaches around Earth, seen from the north", parts))
+    return f'<div class="chart map">{"".join(svgs)}</div>'
+
+
+def map_tip(item: MapObject) -> str:
+    point = item.point
+    verb = "Was closest" if item.passed else "Closest"
+    return "\n".join([
+        f"{format_distance(math.hypot(*item.now))} Moon distances away",
+        name_of(point),
+        f"{format_height(item.now)} the plane",
+        f"{verb} on {format_when(point)}, at {format_moon(point.dist_au)}",
+    ])
+
+
+def map_data(
+    points: list[Point],
+    daily: dict[int, list[DailyPosition]],
+    sky: dict[int, Direction],
+    fetch: Fetch,
+    now: datetime,
+) -> dict:
+    """What map.js needs to draw the map at any moment the slider can reach.
+
+    Days are counted from the last midnight before now. Places are in Moon distances.
+    """
+    today = julian_date(now)
+    first = math.floor(today - 0.5) + 0.5
+    # Later than this, the positions of the first ones to pass can run out.
+    end = datetime.combine(fetch.window_end, datetime.min.time(), timezone.utc) + timedelta(days=1)
+    left = max(0, min(SLIDER_DAYS, (end - now) / timedelta(days=1)))
+    last = math.floor(left / SLIDER_STEP) * SLIDER_STEP
+    count = math.ceil(today - first + last) + ARROW_DAYS + 1
+
+    def rounded(position):
+        return [round(value, 4) for value in position]
+
+    highlight = closest_of(points, now)
+    objects = []
+    for point in points:
+        by_day = {float(p.jd) - first: p for p in daily.get(point.approach_id, [])}
+        days = [
+            [
+                *rounded(place(p.ra_deg, p.dec_deg, moon_distances(p.distance_au))),
+                round(direction_error(p), 4),
+            ]
+            if (p := by_day.get(n))
+            else None
+            for n in range(count)
+        ]
+        closest = closest_place(point, sky.get(point.approach_id))
+        objects.append({
+            "id": point.approach_id,
+            "name": name_of(point),
+            "top": point is highlight,
+            "days": days,
+            "closestDay": round(float(point.jd) - first, 5),
+            "closest": rounded(closest) if closest else None,
+            "when": format_when(point),
+            "at": format_moon(point.dist_au),
+            "link": link(point),
+            "cell": keep_units(when_cell(point)),
+        })
+    return {
+        "start": round(now.timestamp() * 1000),
+        "offset": today - first,
+        "last": last,
+        "reach": MAP_REACH,
+        "arrowDays": ARROW_DAYS,
+        "maxError": MAX_DIRECTION_ERROR_DEG,
+        "moon": [
+            rounded(km / KM_PER_MOON_DISTANCE for km in moon(first + n)) for n in range(count)
+        ],
+        "objects": objects,
+    }
+
+
+def json_script(name: str, data: dict) -> str:
+    text = json.dumps(data, separators=(",", ":"), ensure_ascii=False).replace("<", "\\u003c")
+    return f'<script type="application/json" id="{name}">{text}</script>'
+
+
 def _svg(width: int, height: int, label: str, parts: list[str]) -> str:
     return (
         f'<svg viewBox="0 0 {width} {height}" role="group" aria-label="{label}">'
@@ -437,12 +778,13 @@ def _svg(width: int, height: int, label: str, parts: list[str]) -> str:
 # --- Pages ---
 
 
+def keep_units(cell: str) -> str:
+    """Keep a number and its unit on one line."""
+    return re.sub(r"(\d) (UTC|km/s|km|m)\b", "\\1&nbsp;\\2", cell)
+
+
 def table(headings: list[str], rows: list[tuple[str, list[str]]]) -> str:
     """rows holds (CSS class, cells). Cells are HTML and must be escaped already."""
-
-    def keep_units(cell: str) -> str:
-        return re.sub(r"(\d) (UTC|km/s|km|m)\b", "\\1&nbsp;\\2", cell)
-
     head = "".join(f'<th scope="col">{heading}</th>' for heading in headings)
     body = "".join(
         f'<tr class="{css}">'
@@ -512,10 +854,15 @@ def stale_notice(fetch: Fetch) -> str:
     return f'<p class="stale" data-fetched="{fetched}" hidden></p>'
 
 
-def index_page(fetch: Fetch, points: list[Point], changes: Changes | None, now: datetime) -> str:
+def closest_of(points: list[Point], now: datetime) -> Point:
+    """The closest approach still ahead, or of all of them if none is."""
     ahead = [p for p in points if utc_time(p.jd) >= now]
-    closest = min(ahead or points, key=lambda p: p.dist_au)
-    verb = "comes" if ahead else "came"
+    return min(ahead or points, key=lambda p: p.dist_au)
+
+
+def index_page(fetch: Fetch, points: list[Point], changes: Changes | None, now: datetime) -> str:
+    closest = closest_of(points, now)
+    verb = "comes" if utc_time(closest.jd) >= now else "came"
     rows = [
         (
             "passed" if utc_time(p.jd) < now else "",
@@ -537,6 +884,7 @@ def index_page(fetch: Fetch, points: list[Point], changes: Changes | None, now: 
 <p>It passes Earth on {format_when(closest)}. In all, {count} within
 {format_moon(0.05)} Moon distances between {format_day(fetch.window_start)} and {format_day(fetch.window_end)}.{left_out_note}</p>
 {sky_chart(points, closest, fetch, now)}
+<p class="chart-note"><a href="map.html">See where they are now, on a map from above</a></p>
 </header>
 <main>
 <section class="raised">
@@ -553,6 +901,119 @@ def index_page(fetch: Fetch, points: list[Point], changes: Changes | None, now: 
         " and how NASA's predictions for them change. Updated daily."
     )
     return page("Asteroid tracker", description, body, fetch)
+
+
+MAP_KEY = [
+    ('<circle class="map-earth" cx="12" cy="10" r="5"/>', "Earth"),
+    ('<circle class="map-moon-orbit" cx="12" cy="10" r="8"/>'
+     '<circle class="map-moon" cx="18" cy="5" r="3.5"/>', "The Moon, and its average distance"),
+    ('<circle class="mark" cx="12" cy="10" r="5.5"/>', "Above the plane, to the north"),
+    ('<g class="below"><circle class="mark" cx="12" cy="10" r="5.5"/></g>', "Below the plane, to the south"),
+    ('<g class="closest"><circle class="mark" cx="12" cy="10" r="7"/></g>', "Comes closest of all"),
+    ('<g class="map-lines"><path class="map-arrow" d="M1 10H18"/>'
+     '<path class="map-head" d="M23 10L14 5.5L14 14.5Z"/></g>',
+     f"Where it goes in the next {ARROW_DAYS} days, to scale"),
+    ('<g class="map-lines"><path class="map-track" d="M0 10H14"/>'
+     '<path class="map-cross" d="M14 6l8 8m0 -8l-8 8"/></g>', "Its closest point, and the way there"),
+    ('<g class="passed"><circle class="mark" cx="12" cy="10" r="5.5"/></g>', "Has passed its closest point"),
+    ('<path class="mark" d="M20 10L7 3.5L7 16.5Z"/>', f"More than {MAP_REACH} Moon distances out, that way"),
+]
+
+
+def map_page(
+    fetch: Fetch,
+    points: list[Point],
+    daily: dict[int, list[DailyPosition]],
+    sky: dict[int, Direction],
+    now: datetime,
+) -> str:
+    placed, uncertain, missing = [], [], []
+    for point in points:
+        item = map_object(
+            point, daily.get(point.approach_id, []), sky.get(point.approach_id), now
+        )
+        if isinstance(item, MapObject):
+            placed.append(item)
+        elif item is None:
+            missing.append(link(point))
+        else:
+            off = "anywhere" if item >= 180 else format_error(item)
+            uncertain.append(f"{link(point)} ({off})")
+
+    left_out = (
+        f'<div id="map-uncertain"{"" if uncertain else " hidden"}><h3>Too uncertain to place</h3>'
+        f'<p class="note">Their direction from Earth could be off by more than'
+        f" {MAX_DIRECTION_ERROR_DEG}°. How far is in brackets:"
+        f' <span id="map-uncertain-list">{", ".join(uncertain)}</span>.</p></div>'
+    )
+    if missing:
+        left_out += (
+            f"<h3>No position yet</h3><p class=\"note\">{', '.join(missing)}. The next update"
+            " tries again.</p>"
+        )
+    key = "".join(
+        f'<li><svg viewBox="0 0 24 20" width="24" height="20" aria-hidden="true">{symbol}</svg>'
+        f"{text}</li>"
+        for symbol, text in MAP_KEY
+    )
+    rows = [
+        (
+            "passed" if item.passed else "",
+            [
+                link(item.point),
+                format_distance(math.hypot(*item.now)),
+                format_height(item.now),
+                format_error(item.error_deg),
+                when_cell(item.point),
+            ],
+        )
+        for item in sorted(placed, key=lambda o: math.hypot(*o.now))
+    ]
+    headings = ["Object", "Moon distances", "Above or below", "Direction to within", "Closest"]
+    positions = (
+        f"""<section class="raised" id="map-table">
+<h2>Every object on the map, nearest first</h2>
+<p class="note">These are real distances. On the map, an object far above or below the plane looks
+closer to Earth than it is.</p>
+{table(headings, rows)}
+</section>"""
+        if placed
+        else ""
+    )
+    data = map_data(points, daily, sky, fetch, now)
+    dates = f"""<div id="map-dates" hidden>
+<p class="map-shown"><label for="map-date">Date</label> <strong id="map-shown"></strong></p>
+<input type="range" id="map-date" min="0" max="{data["last"]:g}" step="{SLIDER_STEP}" value="0">
+<div class="map-hint"><p class="note">Drag to see where they will be, as predicted now.</p>
+<button type="button" id="map-reset" disabled>Back to now</button></div>
+</div>"""
+    body = f"""<header class="sky">
+<p><a href="index.html">All approaches</a></p>
+{stale_notice(fetch)}
+<h1 id="map-title">Where they are now</h1>
+<p>Looking down on the plane of Earth's orbit from the north, on <span id="map-when">{format_minute(now)}</span>.
+<span id="map-count">{len(placed)}</span> of the {len(points)} tracked objects can be placed. The rings are Moon distances from Earth.</p>
+</header>
+<main>
+<section class="map-layout">
+<div>
+{dates if placed else ""}
+{map_chart(placed, closest_of(points, now), now)}
+</div>
+<div>
+<h2>Key</h2>
+<ul class="map-key">{key}</ul>
+{left_out}
+</div>
+</section>
+{positions}
+</main>
+{json_script("map-data", data) + '<script src="map.js"></script>' if placed else ""}"""
+    description = (
+        "A map of the asteroids and comets passing close to Earth in the next 60 days,"
+        " showing where each one is and where it is heading. Updated daily."
+    )
+    return page("Map of approaches", description, body, fetch, "map.html")
 
 
 def changes_section(changes: Changes | None) -> str:
@@ -732,6 +1193,7 @@ def build(conn: psycopg.Connection, output: Path, now: datetime) -> int:
         changes = latest_changes(conn)
         approaches = history(conn)
         sky = directions(conn)
+        daily = daily_positions(conn, fetch)
 
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".site-", dir=output.parent) as work:
@@ -740,6 +1202,7 @@ def build(conn: psycopg.Connection, output: Path, now: datetime) -> int:
         (new / MARKER).touch()
         (new / "approach").mkdir()
         (new / "index.html").write_text(index_page(fetch, points, changes, now), "utf-8")
+        (new / "map.html").write_text(map_page(fetch, points, daily, sky, now), "utf-8")
         some_skipped = len(points) < fetch.row_count
         for approach_id, saved in approaches.items():
             path = new / "approach" / f"{approach_id}.html"
@@ -749,7 +1212,7 @@ def build(conn: psycopg.Connection, output: Path, now: datetime) -> int:
         if output.exists():
             output.rename(Path(work) / "old")
         new.rename(output)
-    return len(approaches) + 1
+    return len(approaches) + 2
 
 
 def main() -> int:
