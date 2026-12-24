@@ -48,7 +48,9 @@ class Arrival(Enum):
 
 class Departure(Enum):
     PASSED = "passed"    # its predicted time is now in the past
-    DROPPED = "dropped"  # still ahead, but no longer predicted within the limits
+    # Its timing was uncertain enough that it may now be after the 60 days.
+    MAY_BE_LATER = "may be later"
+    DROPPED = "dropped"  # should still be in the 60 days, but not this close
     # Still ahead, but the latest fetch skipped some objects with unclear
     # matches, so this may be one of those instead.
     UNKNOWN = "unknown"
@@ -156,16 +158,28 @@ def latest_changes(conn: psycopg.Connection) -> Changes | None:
         if move.dist_change_au or move.time_change_days:
             moved.append(move)
 
-    still_ahead = Departure.UNKNOWN if len(after) < latest.row_count else Departure.DROPPED
+    some_skipped = len(after) < latest.row_count
     departed = [
-        (
-            point,
-            Departure.PASSED if point.jd < _midnight_jd(latest.window_start) else still_ahead,
-        )
+        (point, departure_reason(point, latest, some_skipped))
         for approach_id, point in before.items()
         if approach_id not in after
     ]
     return Changes(previous.fetch_date, arrived, departed, moved)
+
+
+def departure_reason(point: Point, latest: Fetch, some_skipped: bool) -> Departure:
+    """Why an approach is missing from the latest fetch, given its last prediction.
+
+    The API does not say, so this only claims what the last prediction supports.
+    """
+    uncertainty_days = Decimal(point.t_sigma_minutes) / (24 * 60)
+    if point.jd < _midnight_jd(latest.window_start):
+        return Departure.PASSED
+    if some_skipped:
+        return Departure.UNKNOWN
+    if point.jd + uncertainty_days >= _midnight_jd(latest.window_end):
+        return Departure.MAY_BE_LATER
+    return Departure.DROPPED
 
 
 def _midnight_jd(day: date) -> Decimal:

@@ -23,6 +23,7 @@ from site_data import (
     Fetch,
     Move,
     Point,
+    departure_reason,
     history,
     latest_changes,
     latest_fetches,
@@ -56,6 +57,7 @@ ARRIVAL_TEXT = {
 }
 DEPARTURE_TEXT = {
     Departure.PASSED: "Its date has passed",
+    Departure.MAY_BE_LATER: "Its date may have moved past the next 60 days",
     Departure.DROPPED: "No longer predicted to come this close",
     Departure.UNKNOWN: "Not in the latest saved data",
 }
@@ -502,10 +504,9 @@ def approach_page(
     name = escape(name_of(latest))
     if utc_time(latest.jd) < now:
         status = "Passed Earth on"
-    elif latest.fetch_date < fetch.fetch_date and some_skipped:
-        status = "Not in the latest saved data. It was last expected on"
     elif latest.fetch_date < fetch.fetch_date:
-        status = "No longer in NASA's predictions. It was last expected on"
+        reason = DEPARTURE_TEXT[departure_reason(latest, fetch, some_skipped)]
+        status = f"{reason}. It was last expected on"
     else:
         status = "Passes Earth on"
 

@@ -175,3 +175,19 @@ def test_departure_is_unknown_if_the_latest_fetch_skipped_something(conn):
     save(conn, day(2), STEADY, twice, twice)
     reasons = {point.des: reason for point, reason in latest_changes(conn).departed}
     assert reasons == {"2026 AA": Departure.PASSED, "2026 AB": Departure.UNKNOWN}
+
+
+@pytest.mark.parametrize(
+    "uncertainty_minutes, reason",
+    [
+        (36 * 60, Departure.MAY_BE_LATER),  # could reach the end of the window
+        (36 * 60 - 1, Departure.DROPPED),   # a minute short of it
+    ],
+)
+def test_departure_near_the_end_of_the_window(conn, uncertainty_minutes, reason):
+    # The second window ends at the start of day 62, a day and a half later.
+    late = on(day(60), t_sigma_minutes=uncertainty_minutes)
+    save(conn, day(1), STEADY, late)
+    save(conn, day(2), STEADY)
+    [(_, actual)] = latest_changes(conn).departed
+    assert actual is reason
