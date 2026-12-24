@@ -58,14 +58,10 @@ def save_fetch(
              response.api_version, len(response.predictions)),
         ).fetchone()[0]
 
-        # On a rerun, undo the day's earlier save before matching again.
+        # On a rerun, undo the day's earlier save before matching again. Approaches
+        # it created are remembered, so that they can keep their IDs.
+        reusable = _approaches_only_in(conn, fetch_id)
         conn.execute("DELETE FROM predictions WHERE fetch_id = %s", (fetch_id,))
-        conn.execute(
-            """
-            DELETE FROM approaches a
-            WHERE NOT EXISTS (SELECT 1 FROM predictions p WHERE p.approach_id = a.id)
-            """
-        )
 
         known = _latest_times(conn, {p.des for p in response.predictions})
         # Match everything before creating approaches, so that two new
@@ -73,8 +69,20 @@ def save_fetch(
         matches = match_predictions(response.predictions, known)
         for prediction, approach_id in zip(response.predictions, matches):
             if approach_id is None:
-                approach_id = _create_approach(conn, prediction)
+                approach_id = _take_closest(reusable, prediction)
+                if approach_id is None:
+                    approach_id = _create_approach(conn, prediction)
+                else:
+                    _restart_approach(conn, approach_id, prediction)
             _insert_prediction(conn, fetch_id, approach_id, prediction)
+
+        # Remove approaches from the earlier save that are no longer predicted.
+        conn.execute(
+            """
+            DELETE FROM approaches a
+            WHERE NOT EXISTS (SELECT 1 FROM predictions p WHERE p.approach_id = a.id)
+            """
+        )
     return fetch_id
 
 
@@ -135,6 +143,56 @@ def _latest_times(
     for des, approach_id, jd in rows:
         known[des].append((approach_id, jd))
     return known
+
+
+def _approaches_only_in(
+    conn: psycopg.Connection, fetch_id: int
+) -> dict[str, list[tuple[int, Decimal]]]:
+    """Approaches with no predictions outside this fetch, in the same form as known."""
+    rows = conn.execute(
+        """
+        SELECT p.des, p.approach_id, p.jd
+        FROM predictions p
+        WHERE p.fetch_id = %s AND NOT EXISTS (
+            SELECT 1 FROM predictions other
+            WHERE other.approach_id = p.approach_id AND other.fetch_id <> p.fetch_id
+        )
+        """,
+        (fetch_id,),
+    )
+    found = defaultdict(list)
+    for des, approach_id, jd in rows:
+        found[des].append((approach_id, jd))
+    return found
+
+
+def _take_closest(
+    reusable: dict[str, list[tuple[int, Decimal]]], prediction: Prediction
+) -> int | None:
+    """Take the ID this approach had in the day's earlier save, if it had one.
+
+    That save is being replaced, so unlike match_predictions this can simply use
+    the closest: no history is attached to these IDs.
+    """
+    nearby = [
+        (abs(prediction.jd - jd), approach_id, jd)
+        for approach_id, jd in reusable.get(prediction.des, [])
+        if abs(prediction.jd - jd) <= MATCH_WINDOW_DAYS
+    ]
+    if not nearby:
+        return None
+    _, approach_id, jd = min(nearby)
+    reusable[prediction.des].remove((approach_id, jd))
+    return approach_id
+
+
+def _restart_approach(
+    conn: psycopg.Connection, approach_id: int, prediction: Prediction
+) -> None:
+    conn.execute(
+        "UPDATE approaches SET fullname = %s, first_jd = %s WHERE id = %s",
+        (prediction.fullname, prediction.jd, approach_id),
+    )
 
 
 def _create_approach(conn: psycopg.Connection, prediction: Prediction) -> int:

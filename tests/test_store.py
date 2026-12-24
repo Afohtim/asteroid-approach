@@ -103,6 +103,60 @@ def test_same_day_rerun_removes_dropped_approach(conn):
     assert conn.execute("SELECT row_count FROM fetches").fetchone() == (1,)
 
 
+def ids_by_time(conn):
+    return dict(conn.execute("SELECT first_jd, id FROM approaches").fetchall())
+
+
+def test_same_day_rerun_keeps_every_id(conn):
+    save(conn, DAY_1, *REAL.predictions)
+    before = conn.execute("SELECT id, des, first_jd FROM approaches ORDER BY id").fetchall()
+    save(conn, DAY_1, *reversed(REAL.predictions))
+    assert conn.execute("SELECT id, des, first_jd FROM approaches ORDER BY id").fetchall() == before
+
+
+def test_rerun_keeps_the_id_when_the_time_changes(conn):
+    save(conn, DAY_1, prediction())
+    [before] = ids_by_time(conn).values()
+    save(conn, DAY_1, prediction(days=10))
+    assert ids_by_time(conn) == {BASE.jd + 10: before}
+
+
+def test_rerun_with_a_far_away_time_gets_a_new_id(conn):
+    save(conn, DAY_1, prediction())
+    [before] = ids_by_time(conn).values()
+    save(conn, DAY_1, prediction(days=11))
+    [after] = ids_by_time(conn).values()
+    assert after != before
+
+
+def test_rerun_keeps_ids_apart_for_one_object(conn):
+    save(conn, DAY_1, prediction(), prediction(days=23))
+    before = ids_by_time(conn)
+    save(conn, DAY_1, prediction(days=1), prediction(days=24))
+    assert ids_by_time(conn) == {
+        BASE.jd + 1: before[BASE.jd],
+        BASE.jd + 24: before[BASE.jd + 23],
+    }
+
+
+def test_rerun_is_not_blocked_by_the_save_it_replaces(conn):
+    # Both earlier approaches are within 10 days, but neither has any history.
+    save(conn, DAY_1, prediction(), prediction(days=15))
+    before = ids_by_time(conn)
+    save(conn, DAY_1, prediction(days=7))
+    assert ids_by_time(conn) == {BASE.jd + 7: before[BASE.jd]}
+
+
+def test_rerun_prefers_an_approach_with_history(conn):
+    # On day 2 the time jumps, creating a second approach. The rerun corrects it.
+    save(conn, DAY_1, prediction())
+    [original] = ids_by_time(conn).values()
+    save(conn, DAY_2, prediction(days=12))
+    save(conn, DAY_2, prediction(days=9))
+    assert [(day, i) for day, i, _ in history(conn)] == [(DAY_1, original), (DAY_2, original)]
+    assert count(conn, "approaches") == 1
+
+
 def test_rerun_keeps_earlier_days(conn):
     save(conn, DAY_1, prediction())
     save(conn, DAY_2, prediction(days=1))
