@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run the daily fetch, backup, upload, site build and publishing from launchd.
+# Run the daily fetch, sky positions, backup, upload, site build and publishing from launchd.
 # Output goes to the log set in the job file.
 
 PROJECT="$(cd "$(dirname "$0")/.." && pwd)" || exit 1
@@ -11,7 +11,7 @@ log() {
     echo "$(date '+%Y-%m-%d %H:%M:%S') $*"
 }
 
-# Usage: report <fetch, backup, upload, site build or publishing> <reason>
+# Usage: report <fetch, sky positions, backup, upload, site build or publishing> <reason>
 report() {
     log "FAILED: $2"
     osascript -e 'display notification "See ~/Library/Logs/asteroid/fetch.log" with title "Asteroid '"$1"' failed"'
@@ -39,6 +39,10 @@ fi
 
 # From here the fetch is saved. A failure is reported, but does not stop the
 # steps that do not depend on it.
+if ! caffeinate -i "$PROJECT/.venv/bin/python" "$PROJECT/fetch_sky.py" 2>&1; then
+    report "sky positions" "fetch_sky.py reported an error; the next run tries again"
+fi
+
 if ! "$PROJECT/scheduling/backup.sh" 2>&1; then
     report backup "backup.sh reported an error; the fetch itself was saved"
 elif ! caffeinate -i "$PROJECT/scheduling/upload_backup.sh" 2>&1; then

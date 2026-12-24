@@ -5,7 +5,6 @@ Each database test works in its own temporary schema, which is removed afterward
 
 import os
 import uuid
-from pathlib import Path
 
 import psycopg
 import pytest
@@ -13,8 +12,8 @@ from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
 import cad_api
+from migrate import migrate
 
-SCHEMA_FILE = Path(__file__).parent.parent / "schema.sql"
 TEST_DATABASE_URL = os.environ.get(
     "TEST_DATABASE_URL", "postgresql://localhost/asteroid_test"
 )
@@ -57,6 +56,5 @@ def connect(database_url):
 @pytest.fixture
 def conn(connect):
     conn = connect()
-    conn.execute(SCHEMA_FILE.read_text())
-    conn.commit()
+    migrate(conn)
     return conn

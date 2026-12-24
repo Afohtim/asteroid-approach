@@ -12,7 +12,10 @@ from pathlib import Path
 import pytest
 
 SCRIPT = Path(__file__).parent.parent / "scheduling/run_daily.sh"
-ALL_STEPS = ["fetch_daily.py", "backup.sh", "upload_backup.sh", "build_site.py", "publish_site.sh"]
+ALL_STEPS = [
+    "fetch_daily.py", "fetch_sky.py", "backup.sh", "upload_backup.sh", "build_site.py",
+    "publish_site.sh",
+]
 
 
 def stand_in(path, body):
@@ -64,9 +67,10 @@ def test_runs_every_step_in_order(run):
     "failing, steps, title",
     [
         ("fetch_daily.py", ["fetch_daily.py"], "Asteroid fetch failed"),
+        ("fetch_sky.py", ALL_STEPS, "Asteroid sky positions failed"),
         (
             "backup.sh",
-            ["fetch_daily.py", "backup.sh", "build_site.py", "publish_site.sh"],
+            ["fetch_daily.py", "fetch_sky.py", "backup.sh", "build_site.py", "publish_site.sh"],
             "Asteroid backup failed",
         ),
         ("upload_backup.sh", ALL_STEPS, "Asteroid upload failed"),

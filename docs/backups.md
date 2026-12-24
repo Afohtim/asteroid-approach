@@ -45,6 +45,12 @@ These steps put the backup in a new database and keep the current one.
    psql -h localhost -d asteroid_restored -c "SELECT fetch_date, row_count FROM fetches ORDER BY fetch_date DESC LIMIT 10"
    ```
 
+   Then add any tables that are newer than the backup:
+
+   ```bash
+   DATABASE_URL=postgresql://localhost/asteroid_restored .venv/bin/python migrate.py
+   ```
+
 4. Swap the databases. The old one is kept as `asteroid_old`. If `asteroid`
    no longer exists, skip the first command.
 
