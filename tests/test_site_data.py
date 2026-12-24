@@ -10,11 +10,14 @@ from site_data import (
     Arrival,
     Departure,
     _midnight_jd,
+    directions,
     history,
     latest_changes,
     latest_fetches,
     predictions_in,
 )
+from horizons_api import SkyPosition
+from sky_store import missing_paths, path_times, save_path
 from store import save_fetch
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -191,3 +194,46 @@ def test_departure_near_the_end_of_the_window(conn, uncertainty_minutes, reason)
     save(conn, day(2), STEADY)
     [(_, actual)] = latest_changes(conn).departed
     assert actual is reason
+
+
+def save_paths(conn, ra):
+    """Save a path for everything missing one. Only the closest moment has this RA."""
+    for path in missing_paths(conn):
+        positions = [
+            SkyPosition(
+                jd=round(jd, 9), ra_deg=Decimal(ra if jd == path.closest_jd else 0),
+                dec_deg=Decimal(10), distance_au=Decimal("0.01"), constellation="Cep",
+                uncertainty_arcsec=Decimal(5), magnitude=None,
+            )
+            for jd in path_times(path.closest_jd)
+        ]
+        save_path(conn, path, positions)
+
+
+def test_direction_is_for_the_closest_moment(conn):
+    save(conn, day(1), STEADY)
+    save_paths(conn, 40)
+    [direction] = directions(conn).values()
+    assert (direction.ra_deg, direction.constellation) == (40, "Cep")
+
+
+def test_direction_follows_the_latest_prediction(conn):
+    save(conn, day(1), STEADY)
+    save_paths(conn, 40)
+    save(conn, day(2), replace(STEADY, orbit_id="99"))
+    assert directions(conn) == {}  # the old one no longer matches
+    save_paths(conn, 50)
+    assert [d.ra_deg for d in directions(conn).values()] == [50]
+
+
+def test_direction_is_kept_after_an_approach_leaves(conn):
+    save(conn, day(1), STEADY, on(day(1)))
+    save_paths(conn, 40)
+    save(conn, day(2), STEADY)
+    assert len(directions(conn)) == 2
+
+
+def test_direction_with_extra_decimals_in_the_time(conn):
+    save(conn, day(1), replace(STEADY, jd=STEADY.jd + Decimal("0.00000000012345")))
+    save_paths(conn, 40)
+    assert len(directions(conn)) == 1

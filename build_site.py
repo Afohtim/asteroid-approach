@@ -16,14 +16,17 @@ from urllib.parse import quote
 
 import psycopg
 
+from constellations import NAMES as CONSTELLATIONS
 from site_data import (
     Arrival,
     Changes,
     Departure,
+    Direction,
     Fetch,
     Move,
     Point,
     departure_reason,
+    directions,
     history,
     latest_changes,
     latest_fetches,
@@ -44,6 +47,11 @@ MOON_DISTANCES_PER_AU = KM_PER_AU / KM_PER_MOON_DISTANCE
 TDB_MINUS_UTC = timedelta(seconds=69.184)
 J2000_JD = 2451545
 J2000 = datetime(2000, 1, 1, 12, tzinfo=timezone.utc)
+
+# Constellations are typically 10 to 40 degrees across, so beyond this even the
+# constellation would be a guess.
+MAX_DIRECTION_ERROR_DEG = 5
+EARTH_RADIUS_KM = 6378.137
 
 # Rocks reflect roughly 5% to 25% of sunlight, which gives a range of sizes.
 BRIGHTEST, DARKEST = 0.25, 0.05
@@ -134,6 +142,26 @@ def format_size(h_mag) -> str:
     if large >= 1000:
         return f"{small / 1000:.1f} to {large / 1000:.1f} km"
     return f"{two_digits(small)} to {two_digits(large)} m"
+
+
+def format_coordinates(ra_deg, dec_deg) -> str:
+    """Right ascension in hours and minutes, declination in degrees and arcminutes."""
+    tenths = round(float(ra_deg) / 15 * 600) % (24 * 600)  # tenths of a minute
+    arcminutes = round(abs(float(dec_deg)) * 60)
+    sign = "−" if dec_deg < 0 and arcminutes else "+"
+    return (
+        f"RA {tenths // 600}h {tenths % 600 / 10:.1f}m,"
+        f" Dec {sign}{arcminutes // 60}° {arcminutes % 60}′"
+    )
+
+
+def format_error(degrees: float) -> str:
+    """Rounded up, so that "within" stays true."""
+    if degrees < 1:
+        return f"{max(math.ceil(degrees * 100), 1) / 100:.2f}°"
+    if degrees < 10:
+        return f"{math.ceil(degrees * 10) / 10:.1f}°"
+    return f"{math.ceil(degrees)}°"
 
 
 def two_digits(value: float) -> str:
@@ -468,7 +496,7 @@ def page(
 <a href="https://ssd-api.jpl.nasa.gov/doc/cad.html">NASA/JPL close-approach data</a> and
 cover near-Earth objects passing within 0.05 au, or {format_moon(0.05)} Moon distances. One Moon
 distance is {KM_PER_MOON_DISTANCE:,} km.</p>
-<p>Ranges for time and distance are NASA's 3-sigma uncertainty. A distance range is left out
+<p>Ranges for time, distance and direction are NASA's 3-sigma uncertainty. A distance range is left out
 when both ends round to the same number. Sizes are estimates made here from
 brightness, assuming the surface reflects 5% to 25% of sunlight.</p>
 <p>The <a href="https://github.com/Afohtim/asteroid-approach">code for this site</a> is on GitHub.</p>
@@ -594,8 +622,39 @@ def _distance_shift(move: Move) -> str:
     return f"{format_moon(abs(move.dist_change_au))} {direction}"
 
 
+def direction_cell(direction: Direction | None) -> str:
+    if direction is None:
+        return "Not available yet"
+    if direction.uncertainty_arcsec is None:
+        return "Too uncertain to say<small>NASA gives no uncertainty for it</small>"
+    error = float(direction.uncertainty_arcsec) / 3600
+    if error >= 180:
+        return "Too uncertain to say<small>It could be anywhere in the sky</small>"
+    if error > MAX_DIRECTION_ERROR_DEG:
+        return f"Too uncertain to say<small>It could be off by {format_error(error)}</small>"
+    name = CONSTELLATIONS.get(direction.constellation, direction.constellation)
+    where = format_coordinates(direction.ra_deg, direction.dec_deg)
+    return f"{escape(name)}<small>{where}, to within {format_error(error)}</small>"
+
+
+def direction_note(point: Point, direction: Direction | None) -> str:
+    """Explain the coordinates, on pages that show them."""
+    if "RA " not in direction_cell(direction):
+        return ""
+    shift = math.degrees(math.asin(min(1, EARTH_RADIUS_KM / (float(point.dist_au) * KM_PER_AU))))
+    return (
+        '<small class="direction-note">The direction is as seen from the centre of the Earth.'
+        f" From where you are, it can look up to {format_error(shift)} different. RA and Dec are"
+        " the sky's version of longitude and latitude.</small>"
+    )
+
+
 def approach_page(
-    points: list[Point], fetch: Fetch, now: datetime, some_skipped: bool = False
+    points: list[Point],
+    fetch: Fetch,
+    now: datetime,
+    some_skipped: bool = False,
+    direction: Direction | None = None,
 ) -> str:
     latest = points[-1]
     name = escape(name_of(latest))
@@ -637,6 +696,7 @@ def approach_page(
 <div><dt>Timing uncertainty</dt><dd>{format_time_range(latest.t_sigma_minutes)}</dd></div>
 <div><dt>Speed past Earth</dt><dd>{latest.v_rel_km_s:.1f} km/s</dd></div>
 <div><dt>Estimated size</dt><dd>{format_size(latest.h_mag)}</dd></div>
+<div class="wide"><dt>Direction in the sky when closest</dt><dd>{direction_cell(direction)}{direction_note(latest, direction)}</dd></div>
 </dl>
 </section>
 <section>
@@ -671,6 +731,7 @@ def build(conn: psycopg.Connection, output: Path, now: datetime) -> int:
         points = predictions_in(conn, fetch)
         changes = latest_changes(conn)
         approaches = history(conn)
+        sky = directions(conn)
 
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".site-", dir=output.parent) as work:
@@ -682,7 +743,8 @@ def build(conn: psycopg.Connection, output: Path, now: datetime) -> int:
         some_skipped = len(points) < fetch.row_count
         for approach_id, saved in approaches.items():
             path = new / "approach" / f"{approach_id}.html"
-            path.write_text(approach_page(saved, fetch, now, some_skipped), "utf-8")
+            text = approach_page(saved, fetch, now, some_skipped, sky.get(approach_id))
+            path.write_text(text, "utf-8")
         # The old site is only touched once the new one is complete.
         if output.exists():
             output.rename(Path(work) / "old")

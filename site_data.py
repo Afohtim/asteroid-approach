@@ -40,6 +40,17 @@ class Point:
     h_mag: Decimal | None
 
 
+@dataclass(frozen=True)
+class Direction:
+    """Where an approach is in the sky at its closest, from the centre of the Earth."""
+
+    approach_id: int
+    ra_deg: Decimal
+    dec_deg: Decimal
+    constellation: str
+    uncertainty_arcsec: Decimal | None
+
+
 class Arrival(Enum):
     ENTERED_WINDOW = "entered window"  # the 60 days moved on to include it
     RETURNED = "returned"              # seen before, but not in the previous fetch
@@ -117,6 +128,31 @@ def history(conn: psycopg.Connection) -> dict[int, list[Point]]:
         for point in cursor.execute(_POINTS + "ORDER BY p.approach_id, f.fetch_date"):
             by_approach[point.approach_id].append(point)
     return dict(by_approach)
+
+
+def directions(conn: psycopg.Connection) -> dict[int, Direction]:
+    """The direction for each approach's latest prediction, by approach ID.
+
+    An approach is left out until Horizons has answered for that prediction. An
+    older direction would not match the date and distance shown next to it.
+    """
+    with conn.cursor(row_factory=class_row(Direction)) as cursor:
+        rows = cursor.execute(
+            """
+            SELECT s.approach_id, s.ra_deg, s.dec_deg, s.constellation, s.uncertainty_arcsec
+            FROM (
+                SELECT DISTINCT ON (p.approach_id) p.approach_id, p.orbit_id, p.jd
+                FROM predictions p JOIN fetches f ON f.id = p.fetch_id
+                ORDER BY p.approach_id, f.fetch_date DESC
+            ) latest
+            JOIN sky_positions s
+              ON s.approach_id = latest.approach_id
+             AND s.orbit_id = latest.orbit_id
+             AND s.closest_jd = latest.jd
+             AND s.jd = round(latest.jd, 9)  -- as sent to Horizons
+            """
+        ).fetchall()
+    return {row.approach_id: row for row in rows}
 
 
 def latest_changes(conn: psycopg.Connection) -> Changes | None:

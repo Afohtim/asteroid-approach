@@ -10,6 +10,9 @@ import build_site
 from build_site import (
     SiteError,
     build,
+    direction_cell,
+    format_coordinates,
+    format_error,
     format_minute,
     format_moon,
     format_range,
@@ -23,6 +26,10 @@ from build_site import (
     utc_time,
 )
 from cad_api import CadResponse, parse_response
+from constellations import NAMES
+from horizons_api import SkyPosition
+from site_data import Direction
+from sky_store import missing_paths, path_times, save_path
 from store import save_fetch
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -116,6 +123,51 @@ def test_time_shift():
 def test_clock_time_is_hidden_when_uncertain_by_days(minutes, has_clock):
     point = replace(BASE, t_sigma_minutes=minutes)
     assert ("UTC" in format_when(point)) is has_clock
+
+
+@pytest.mark.parametrize(
+    "ra, dec, text",
+    [
+        ("350.039433135", "70.378579962", "RA 23h 20.2m, Dec +70° 23′"),
+        ("30.94", "-83.22", "RA 2h 3.8m, Dec −83° 13′"),
+        ("359.9999", "-0.001", "RA 0h 0.0m, Dec +0° 0′"),
+        ("14.9999", "59.9999", "RA 1h 0.0m, Dec +60° 0′"),
+        ("5", "-0.5", "RA 0h 20.0m, Dec −0° 30′"),
+    ],
+)
+def test_coordinates(ra, dec, text):
+    assert format_coordinates(Decimal(ra), Decimal(dec)) == text
+
+
+@pytest.mark.parametrize(
+    "degrees, text", [(0, "0.01°"), (0.148, "0.15°"), (1.01, "1.1°"), (9.84, "9.9°"), (102.4, "103°")]
+)
+def test_direction_error_is_rounded_up(degrees, text):
+    assert format_error(degrees) == text
+
+
+@pytest.mark.parametrize(
+    "arcsec, text",
+    [
+        ("532.787", "Cepheus<small>RA 23h 20.2m, Dec +70° 23′, to within 0.15°</small>"),
+        ("18000", "Cepheus<small>RA 23h 20.2m, Dec +70° 23′, to within 5.0°</small>"),
+        ("18001", "Too uncertain to say<small>It could be off by 5.1°</small>"),
+        ("2360191", "Too uncertain to say<small>It could be anywhere in the sky</small>"),
+        (None, "Too uncertain to say<small>NASA gives no uncertainty for it</small>"),
+    ],
+)
+def test_direction_cell(arcsec, text):
+    error = None if arcsec is None else Decimal(arcsec)
+    direction = Direction(1, Decimal("350.039433135"), Decimal("70.378579962"), "Cep", error)
+    assert direction_cell(direction) == text
+
+
+def test_direction_not_fetched_yet():
+    assert direction_cell(None) == "Not available yet"
+
+
+def test_constellations():
+    assert len(NAMES) == len(set(NAMES.values())) == 88
 
 
 def test_ticks():
@@ -308,6 +360,28 @@ def test_approach_page_status_and_chart(conn, site):
     assert "<polyline" in pages["2026 AB"]
     assert "<polyline" not in pages["2026 AC"]
     assert "Only one prediction is saved" in pages["2026 AC"]
+
+
+def test_approach_pages_show_the_direction(conn, site):
+    near = replace(BASE, jd=BASE.jd + 3, des="2026 AB", fullname="(2026 AB)",
+                   dist_au=Decimal("0.00363128811550881"))
+    vague = replace(near, des="2026 AC", fullname="(2026 AC)")
+    save(conn, DAY_1, near, vague)
+    for path in missing_paths(conn):
+        error = Decimal(500 if path.des == "2026 AB" else 500_000)
+        save_path(conn, path, [
+            SkyPosition(jd, Decimal(350), Decimal(70), Decimal("0.0036"), "Cep", error, None)
+            for jd in path_times(path.closest_jd)
+        ])
+    pages = {
+        re.search("<h1>(.+?)</h1>", text)[1]: text
+        for text in map(read, (site() / "approach").iterdir())
+    }
+    assert "Cepheus<small>RA 23h 20.0m, Dec +70° 0′, to within 0.14°</small>" in pages["2026 AB"]
+    assert "it can look up to 0.68° different" in pages["2026 AB"]
+    assert "Too uncertain to say<small>It could be off by 139°</small>" in pages["2026 AC"]
+    assert "Cepheus" not in pages["2026 AC"]
+    assert "RA and Dec are" not in pages["2026 AC"]
 
 
 def test_exact_predictions_have_no_lines_on_the_main_chart(conn, site):

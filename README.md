@@ -22,9 +22,11 @@ A `launchd` job runs `scheduling/run_daily.sh` at 10:00, 15:00, 20:00 and at log
 2. Match each prediction to a known approach, and save it in PostgreSQL. A rerun on
    the same day replaces that day's data. If the match for an object is unclear, that
    object is skipped and logged, and everything else is saved.
-3. Back up the database on this Mac and to a private GitHub repository. See
+3. Ask [JPL Horizons](https://ssd-api.jpl.nasa.gov/doc/horizons.html) where each new or
+   changed approach is in the sky, from a day before its closest moment to a day after.
+4. Back up the database on this Mac and to a private GitHub repository. See
    [Backups and restoring](docs/backups.md).
-4. Build the website as plain HTML files, and publish them with GitHub Pages.
+5. Build the website as plain HTML files, and publish them with GitHub Pages.
 
 If a later step fails, the fetch is still saved and the other steps still run, except
 that a failed backup is not uploaded and a failed site build is not published. Each
@@ -52,15 +54,14 @@ project folder.
    .venv/bin/pip install -r requirements.txt
    ```
 
-3. Create the database and load the tables from `schema.sql`. Do this once: on a
-   database that already has the tables, it stops with an error and changes nothing.
+3. Create the database and its tables:
 
    ```bash
    createdb -h localhost asteroid
-   psql -h localhost -d asteroid -v ON_ERROR_STOP=1 --single-transaction -f schema.sql
+   DATABASE_URL=postgresql://localhost/asteroid .venv/bin/python migrate.py
    ```
 
-4. Create an empty database for the tests. They load `schema.sql` themselves.
+4. Create an empty database for the tests. They create the tables themselves.
 
    ```bash
    createdb -h localhost asteroid_test
@@ -72,6 +73,13 @@ project folder.
    ```bash
    DATABASE_URL=postgresql://localhost/asteroid .venv/bin/python fetch_daily.py
    ```
+
+## Changing the database
+
+The tables are defined by the numbered files in `migrations/`. To change them, add the
+next file, such as `003_what_it_does.sql`, and never edit one that has been run. Then
+back up the database and run `migrate.py` as in step 3 above. It runs only what is
+missing, and if anything fails it changes nothing. It is safe to run at any time.
 
 ## Website
 

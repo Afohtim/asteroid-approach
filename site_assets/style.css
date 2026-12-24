@@ -101,7 +101,9 @@ tr.passed td { color: var(--soft); }
 dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 24px 40px; margin-block: 0; }
 dt { color: var(--soft); font-size: 14px; }
 dd { margin: 0; font-size: 21px; font-weight: 600; line-height: 1.3; }
+dl .wide { grid-column: 1 / -1; }
 dd small { display: block; color: var(--soft); font-size: 14px; font-weight: 400; }
+.direction-note { max-width: 75ch; margin-top: 8px; line-height: 1.5; }
 
 footer { color: var(--soft); font-size: 14px; }
 footer p { max-width: 75ch; margin-inline: 0; }
