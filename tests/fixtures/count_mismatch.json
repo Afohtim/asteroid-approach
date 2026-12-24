@@ -1,0 +1,41 @@
+{
+  "signature": {
+    "source": "NASA/JPL SBDB Close Approach Data API",
+    "version": "1.5"
+  },
+  "count": 2,
+  "fields": [
+    "des",
+    "orbit_id",
+    "jd",
+    "cd",
+    "dist",
+    "dist_min",
+    "dist_max",
+    "v_rel",
+    "v_inf",
+    "t_sigma_f",
+    "h",
+    "diameter",
+    "diameter_sigma",
+    "fullname"
+  ],
+  "data": [
+    [
+      "2026 XJ9",
+      "4",
+      "2461398.515402245",
+      "2026-Dec-24 00:22",
+      "0.0392756869118233",
+      "0.0387990161447737",
+      "0.0397523302475337",
+      "7.47909334390325",
+      "7.47001716159226",
+      "00:02",
+      "25.432",
+      null,
+      null,
+      "       (2026 XJ9)"
+    ]
+  ]
+}
