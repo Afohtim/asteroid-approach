@@ -20,7 +20,8 @@ A `launchd` job runs `scheduling/run_daily.sh` at 10:00, 15:00, 20:00 and at log
    [NASA/JPL close-approach API](https://ssd-api.jpl.nasa.gov/doc/cad.html) and check
    the response.
 2. Match each prediction to a known approach, and save it in PostgreSQL. A rerun on
-   the same day replaces that day's data.
+   the same day replaces that day's data. If the match for an object is unclear, that
+   object is skipped and logged, and everything else is saved.
 3. Back up the database on this Mac and to a private GitHub repository. See
    [Backups and restoring](docs/backups.md).
 4. Build the website as plain HTML files, and publish them with GitHub Pages.

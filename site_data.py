@@ -49,6 +49,9 @@ class Arrival(Enum):
 class Departure(Enum):
     PASSED = "passed"    # its predicted time is now in the past
     DROPPED = "dropped"  # still ahead, but no longer predicted within the limits
+    # Still ahead, but the latest fetch skipped some objects with unclear
+    # matches, so this may be one of those instead.
+    UNKNOWN = "unknown"
 
 
 @dataclass(frozen=True)
@@ -153,12 +156,11 @@ def latest_changes(conn: psycopg.Connection) -> Changes | None:
         if move.dist_change_au or move.time_change_days:
             moved.append(move)
 
+    still_ahead = Departure.UNKNOWN if len(after) < latest.row_count else Departure.DROPPED
     departed = [
         (
             point,
-            Departure.PASSED
-            if point.jd < _midnight_jd(latest.window_start)
-            else Departure.DROPPED,
+            Departure.PASSED if point.jd < _midnight_jd(latest.window_start) else still_ahead,
         )
         for approach_id, point in before.items()
         if approach_id not in after

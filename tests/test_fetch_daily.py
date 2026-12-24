@@ -1,4 +1,6 @@
+import json
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from email.message import Message
 from io import BytesIO
 from pathlib import Path
@@ -83,6 +85,28 @@ def test_running_twice_adds_nothing(api, conn, database_url):
     assert conn.execute("SELECT count(*) FROM fetches").fetchone() == (1,)
     assert conn.execute("SELECT count(*) FROM approaches").fetchone() == (31,)
     assert conn.execute("SELECT count(*) FROM predictions").fetchone() == (31,)
+
+
+def test_skipped_object_is_logged_and_the_rest_saved(api, conn, database_url, capsys):
+    # List the first object again, three days later, on the second day.
+    payload = json.loads(NORMAL)
+    again = list(payload["data"][0])
+    jd = payload["fields"].index("jd")
+    again[jd] = str(Decimal(again[jd]) + 3)
+    payload["data"].append(again)
+    payload["count"] += 1
+
+    api(NORMAL, json.dumps(payload).encode())
+    fetch_daily.run(database_url, NOW)
+    summary = fetch_daily.run(database_url, NOW + timedelta(days=1))
+
+    assert summary == (
+        "2026-12-25: saved 30 predictions up to 2027-02-23, skipped 2 with unclear matches"
+    )
+    lines = capsys.readouterr().err.splitlines()
+    assert len(lines) == 2
+    assert lines[0].startswith("skipped 2026 XJ9: several predictions match approach")
+    assert "jd 2461398.515402245, distance 0.0392756869118233 au, orbit 4" in lines[0]
 
 
 @pytest.mark.parametrize(

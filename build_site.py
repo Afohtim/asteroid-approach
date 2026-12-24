@@ -52,11 +52,12 @@ SHIFTS_SHOWN = 5
 ARRIVAL_TEXT = {
     Arrival.ENTERED_WINDOW: "Now within the next 60 days",
     Arrival.NEWLY_PREDICTED: "Newly predicted",
-    Arrival.RETURNED: "Back in the predictions",
+    Arrival.RETURNED: "Back after being missing",
 }
 DEPARTURE_TEXT = {
     Departure.PASSED: "Its date has passed",
     Departure.DROPPED: "No longer predicted to come this close",
+    Departure.UNKNOWN: "Not in the latest saved data",
 }
 
 
@@ -401,11 +402,18 @@ def index_page(fetch: Fetch, points: list[Point], changes: Changes | None, now: 
         for p in points
     ]
     count = "1 object passes" if len(points) == 1 else f"{len(points)} objects pass"
+    left_out = fetch.row_count - len(points)
+    left_out_note = (
+        f" {left_out} more {'was' if left_out == 1 else 'were'} left out, because"
+        " the match with earlier predictions was unclear."
+        if left_out
+        else ""
+    )
     body = f"""<header class="sky">
 {stale_notice(fetch)}
 <h1>{escape(name_of(closest))} {verb} closest, at {format_moon(closest.dist_au)} Moon distances</h1>
 <p>It passes Earth on {format_when(closest)}. In all, {count} within
-{format_moon(0.05)} Moon distances between {format_day(fetch.window_start)} and {format_day(fetch.window_end)}.</p>
+{format_moon(0.05)} Moon distances between {format_day(fetch.window_start)} and {format_day(fetch.window_end)}.{left_out_note}</p>
 {sky_chart(points, closest, fetch, now)}
 </header>
 <main>
@@ -487,11 +495,15 @@ def _distance_shift(move: Move) -> str:
     return f"{format_moon(abs(move.dist_change_au))} {direction}"
 
 
-def approach_page(points: list[Point], fetch: Fetch, now: datetime) -> str:
+def approach_page(
+    points: list[Point], fetch: Fetch, now: datetime, some_skipped: bool = False
+) -> str:
     latest = points[-1]
     name = escape(name_of(latest))
     if utc_time(latest.jd) < now:
         status = "Passed Earth on"
+    elif latest.fetch_date < fetch.fetch_date and some_skipped:
+        status = "Not in the latest saved data. It was last expected on"
     elif latest.fetch_date < fetch.fetch_date:
         status = "No longer in NASA's predictions. It was last expected on"
     else:
@@ -564,9 +576,10 @@ def build(conn: psycopg.Connection, output: Path, now: datetime) -> int:
         (new / MARKER).touch()
         (new / "approach").mkdir()
         (new / "index.html").write_text(index_page(fetch, points, changes, now), "utf-8")
+        some_skipped = len(points) < fetch.row_count
         for approach_id, saved in approaches.items():
             path = new / "approach" / f"{approach_id}.html"
-            path.write_text(approach_page(saved, fetch, now), "utf-8")
+            path.write_text(approach_page(saved, fetch, now, some_skipped), "utf-8")
         # The old site is only touched once the new one is complete.
         if output.exists():
             output.rename(Path(work) / "old")

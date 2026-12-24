@@ -7,6 +7,8 @@ CREATE TABLE fetches (
     window_end    date        NOT NULL,
     max_dist_au   numeric     NOT NULL,
     api_version   text        NOT NULL,
+    -- Rows in the API's response. Higher than the number of predictions saved
+    -- if some were skipped because their match was unclear.
     row_count     integer     NOT NULL CHECK (row_count >= 0),
     CHECK (window_end >= window_start)
 );
