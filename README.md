@@ -99,3 +99,6 @@ Ubuntu with PostgreSQL 17:
 ```bash
 PG_BIN=/usr/lib/postgresql/17/bin .venv/bin/pytest
 ```
+
+GitHub Actions also runs them on Linux after every push. The steps are in
+`.github/workflows/tests.yml`.

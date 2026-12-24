@@ -1,0 +1,48 @@
+name: Tests
+
+on: push
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: asteroid_test
+          # No password: this database is empty and only exists during the run.
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d asteroid_test"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      # The runner has version 16, whose pg_dump cannot read a version 17 database.
+      - name: Install the PostgreSQL 17 commands
+        run: |
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y postgresql-client-17
+
+      - name: Install the packages
+        run: python -m pip install -r requirements.txt
+
+      - name: Run the tests
+        run: python -m pytest
+        env:
+          PG_BIN: /usr/lib/postgresql/17/bin
+          TEST_DATABASE_URL: postgresql://postgres@localhost/asteroid_test
