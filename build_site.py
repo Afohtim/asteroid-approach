@@ -981,9 +981,8 @@ closer to Earth than it is.</p>
         else ""
     )
     data = map_data(points, daily, sky, fetch, now)
-    dates = f"""<div id="map-dates" hidden>
-<p class="map-shown"><label for="map-date">Date</label> <strong id="map-shown"></strong></p>
-<input type="range" id="map-date" min="0" max="{data["last"]:g}" step="{SLIDER_STEP}" value="0">
+    slider = f"""<div id="map-slider" hidden>
+<input type="range" id="map-date" aria-label="Date" min="0" max="{data["last"]:g}" step="{SLIDER_STEP}" value="0">
 <div class="map-hint"><p class="note">Drag to see where they will be, as predicted now.</p>
 <button type="button" id="map-reset" disabled>Back to now</button></div>
 </div>"""
@@ -991,13 +990,17 @@ closer to Earth than it is.</p>
 <p><a href="index.html">All approaches</a></p>
 {stale_notice(fetch)}
 <h1 id="map-title">Where they are now</h1>
-<p>Looking down on the plane of Earth's orbit from the north, on <span id="map-when">{format_minute(now)}</span>.
-<span id="map-count">{len(placed)}</span> of the {len(points)} tracked objects can be placed. The rings are Moon distances from Earth.</p>
+<p>Looking down on the plane of Earth's orbit from the north, with Earth
+in the middle. The rings are Moon distances from Earth.</p>
 </header>
 <main>
 <section class="map-layout">
 <div>
-{dates if placed else ""}
+<div class="map-dates">
+<p class="map-shown">Date <strong id="map-when">{format_minute(now)}</strong></p>
+<p class="note"><span id="map-count">{len(placed)}</span> of the {len(points)} tracked objects can be placed.</p>
+{slider if placed else ""}
+</div>
 {map_chart(placed, closest_of(points, now), now)}
 </div>
 <div>

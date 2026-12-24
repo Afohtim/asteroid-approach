@@ -80,7 +80,7 @@ def parts(html):
         "maps": re.findall(r'<g class="map-moving">(.*?)</g></svg>', html, re.S),
         "rows": re.search(r"<tbody>(.*?)</tbody>", html, re.S)[1],
         "uncertain": re.search(r'<span id="map-uncertain-list">(.*?)</span>', html, re.S)[1],
-        "when": re.search(r'<span id="map-when">(.*?)</span>', html)[1],
+        "when": re.search(r'<strong id="map-when">(.*?)</strong>', html)[1],
     }
 
 
@@ -166,7 +166,14 @@ def test_slider_stops_where_the_saved_days_end():
     assert page_data(html)["last"] == 59
 
 
+def test_text_at_the_top_does_not_change_with_the_slider():
+    # Otherwise it can wrap differently, and move the map while someone drags.
+    html = map_page(FETCH, *scene(), NOW)
+    header = re.search("<header.*?</header>", html, re.S)[0]
+    assert re.findall('id="(.*?)"', header) == ["map-title"]
+
+
 def test_slider_is_hidden_until_the_script_runs():
     html = map_page(FETCH, *scene(), NOW)
-    assert '<div id="map-dates" hidden>' in html
+    assert '<div id="map-slider" hidden>' in html
     assert '<script src="map.js"></script>' in html
