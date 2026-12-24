@@ -1,0 +1,255 @@
+import re
+from dataclasses import replace
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+
+import build_site
+from build_site import (
+    SiteError,
+    build,
+    format_minute,
+    format_moon,
+    format_size,
+    format_time_range,
+    format_time_shift,
+    format_when,
+    label_spot,
+    ticks,
+    utc_time,
+)
+from cad_api import CadResponse, parse_response
+from store import save_fetch
+
+FIXTURES = Path(__file__).parent / "fixtures"
+REAL = parse_response((FIXTURES / "normal.json").read_bytes()).predictions
+BASE = REAL[0]
+DAY_1 = date(2026, 12, 24)
+NOW = datetime(2026, 12, 24, 6, tzinfo=timezone.utc)
+
+
+def save(conn, when, *predictions):
+    save_fetch(
+        conn,
+        CadResponse("1.5", list(predictions)),
+        fetch_date=when,
+        fetched_at=datetime(when.year, when.month, when.day, 6, tzinfo=timezone.utc),
+        window_start=when,
+        window_end=when + timedelta(days=60),
+        max_dist_au=Decimal("0.05"),
+    )
+
+
+@pytest.fixture
+def site(conn, connect, tmp_path):
+    """Build the site and return its folder."""
+
+    def _site(now=NOW):
+        build(connect(), tmp_path / "site", now)
+        return tmp_path / "site"
+
+    return _site
+
+
+def read(path):
+    return path.read_text("utf-8")
+
+
+# --- Values as text ---
+
+
+def test_time_is_converted_to_utc():
+    # 2026-Dec-24 00:22 TDB is about 69 seconds earlier in UTC.
+    expected = datetime(2026, 12, 24, 0, 21, 1, tzinfo=timezone.utc)
+    assert abs(utc_time(BASE.jd) - expected) < timedelta(seconds=1)
+    assert format_minute(utc_time(BASE.jd)) == "24 Dec 2026, 00:21 UTC"
+
+
+def test_known_distance():
+    assert format_moon(Decimal("0.05")) == "19.5"
+    assert format_moon(Decimal("0.00257")) == "1.00"
+
+
+def test_size_range():
+    # H = 22 is commonly given as about 110 to 240 m.
+    assert format_size(Decimal("22")) == "110 to 240 m"
+    assert format_size(Decimal("17.75")) == "0.7 to 1.7 km"
+    assert format_size(None) == "Unknown"
+
+
+@pytest.mark.parametrize(
+    "minutes, text",
+    [
+        (1, "within a minute"),
+        (8, "± 8 minutes"),
+        (370, "± 6.2 hours"),
+        (8151, "± 5.7 days"),
+    ],
+)
+def test_time_range(minutes, text):
+    assert format_time_range(minutes) == text
+
+
+def test_time_shift():
+    assert format_time_shift(Decimal("-0.5")) == "12.0 hours earlier"
+    assert format_time_shift(Decimal("2")) == "2.0 days later"
+
+
+@pytest.mark.parametrize("minutes, has_clock", [(1439, True), (1440, False)])
+def test_clock_time_is_hidden_when_uncertain_by_days(minutes, has_clock):
+    point = replace(BASE, t_sigma_minutes=minutes)
+    assert ("UTC" in format_when(point)) is has_clock
+
+
+def test_ticks():
+    assert ticks(0, 20) == [0, 5, 10, 15, 20]
+    assert ticks(1.41, 1.47, 4) == [1.42, 1.44, 1.46]
+
+
+def test_label_avoids_other_dots():
+    free = label_spot(50, 200, "2026 YP", [], 40, 330)
+    assert free == (64, 192)
+    moved = label_spot(50, 200, "2026 YP", [(80, 188)], 40, 330)
+    assert moved[1] < 180
+    assert moved[0] < 50 < moved[0] + 9 * len("2026 YP")  # still above its own dot
+
+
+def test_label_stays_inside_the_chart():
+    x, _ = label_spot(320, 200, "2026 YP", [], 40, 330)
+    assert x + 9 * len("2026 YP") <= 320
+
+
+# --- Pages ---
+
+
+def test_builds_every_page_from_real_data(conn, site):
+    save(conn, DAY_1, *REAL)
+    folder = site()
+    index = read(folder / "index.html")
+    assert "<h1>2026 YP comes closest, at 1.41 Moon distances</h1>" in index
+    assert "31 objects pass" in index
+    assert "Only one day is saved so far" in index
+    assert "Last fetched 24 Dec 2026, 06:00 UTC" in index
+    assert len(list((folder / "approach").iterdir())) == 31
+
+
+def test_every_link_and_file_exists(conn, site):
+    save(conn, DAY_1, *REAL)
+    save(conn, DAY_1 + timedelta(days=1), *REAL[1:])
+    folder = site()
+    pages = list(folder.rglob("*.html"))
+    assert len(pages) == 32
+    for path in pages:
+        for target in re.findall(r'(?:href|src)="([^"]+)"', read(path)):
+            if not target.startswith("https://"):
+                assert (path.parent / target).is_file(), f"{path.name} links to {target}"
+
+
+def test_passed_approach_is_not_the_headline(conn, site):
+    soon = replace(BASE, jd=BASE.jd + 5, des="2026 AB", fullname="(2026 AB)", dist_au=Decimal("0.02"))
+    earlier = replace(BASE, dist_au=Decimal("0.001"))
+    save(conn, DAY_1, earlier, soon)
+    assert "<h1>2026 AB comes closest" in read(site() / "index.html")
+
+
+def test_changes_are_described(conn, site):
+    steady = replace(BASE, jd=BASE.jd + 30, des="2026 AB", fullname="(2026 AB)")
+    gone = replace(steady, des="2026 AC", fullname="(2026 AC)")
+    new = replace(steady, des="2026 AD", fullname="(2026 AD)")
+    save(conn, DAY_1, BASE, steady, gone)
+    save(
+        conn, DAY_1 + timedelta(days=1), new,
+        replace(steady, jd=steady.jd + 2, dist_au=steady.dist_au - Decimal("0.01")),
+    )
+    index = read(site(NOW + timedelta(days=1)) / "index.html")
+    assert "What changed since 24 Dec 2026" in index
+    assert "3.89 closer" in index
+    assert "2.0 days later" in index
+    assert "Newly predicted" in index
+    assert "Its date has passed" in index
+    assert "No longer predicted to come this close" in index
+
+
+def test_tiny_changes_are_left_out(conn, site):
+    point = replace(BASE, jd=BASE.jd + 30)
+    save(conn, DAY_1, point)
+    save(conn, DAY_1 + timedelta(days=1), replace(point, dist_au=point.dist_au + Decimal("0.000001")))
+    assert "Nothing changed noticeably" in read(site() / "index.html")
+
+
+def test_approach_page_status_and_chart(conn, site):
+    kept = replace(BASE, jd=BASE.jd + 30, des="2026 AB", fullname="(2026 AB)")
+    dropped = replace(kept, des="2026 AC", fullname="(2026 AC)")
+    save(conn, DAY_1, BASE, kept, dropped)
+    save(conn, DAY_1 + timedelta(days=1), kept)
+    pages = {
+        re.search("<h1>(.+?)</h1>", text)[1]: text
+        for text in map(read, (site(NOW + timedelta(days=1)) / "approach").iterdir())
+    }
+    assert "Passed Earth on" in pages["2026 XJ9"]
+    assert "Passes Earth on" in pages["2026 AB"]
+    assert "No longer in NASA's predictions" in pages["2026 AC"]
+    assert "<polyline" in pages["2026 AB"]
+    assert "<polyline" not in pages["2026 AC"]
+    assert "Only one prediction is saved" in pages["2026 AC"]
+
+
+def test_identical_exact_predictions_can_be_charted(conn, site):
+    exact = replace(BASE, dist_min_au=BASE.dist_au, dist_max_au=BASE.dist_au)
+    save(conn, DAY_1, exact)
+    save(conn, DAY_1 + timedelta(days=1), exact)
+    [path] = (site() / "approach").iterdir()
+    assert "<polyline" in read(path)
+
+
+def test_names_are_escaped(conn, site):
+    save(conn, DAY_1, replace(BASE, fullname='<script>"x"</script>'))
+    folder = site()
+    for path in folder.rglob("*.html"):
+        assert '<script>"x"' not in read(path)
+        assert "&lt;script&gt;" in read(path)
+
+
+# --- Replacing the last build ---
+
+
+def test_rebuild_removes_old_pages(conn, site, tmp_path):
+    save(conn, DAY_1, BASE)
+    folder = site()
+    (folder / "approach" / "999.html").touch()
+    site()
+    assert not (folder / "approach" / "999.html").exists()
+    assert [p.name for p in tmp_path.iterdir()] == ["site"]
+
+
+def test_refuses_to_replace_another_folder(conn, site, tmp_path):
+    save(conn, DAY_1, BASE)
+    (tmp_path / "site").mkdir()
+    (tmp_path / "site" / "mine.txt").touch()
+    with pytest.raises(SiteError, match="not made by this script"):
+        site()
+    assert (tmp_path / "site" / "mine.txt").exists()
+
+
+def test_failed_build_keeps_the_old_site(conn, site, monkeypatch):
+    save(conn, DAY_1, BASE)
+    before = read(site() / "index.html")
+
+    def broken(*args):
+        raise RuntimeError("broken")
+
+    monkeypatch.setattr(build_site, "approach_page", broken)
+    with pytest.raises(RuntimeError):
+        site()
+    monkeypatch.undo()
+    assert read(site() / "index.html") == before
+
+
+def test_main_reports_an_empty_database(conn, database_url, monkeypatch, capsys, tmp_path):
+    monkeypatch.setenv("DATABASE_URL", database_url)
+    monkeypatch.setenv("SITE_DIR", str(tmp_path / "site"))
+    assert build_site.main() == 1
+    assert "nothing has been fetched yet" in capsys.readouterr().err
+    assert not (tmp_path / "site").exists()

@@ -4,7 +4,22 @@ Stores NASA/JPL close-approach predictions every day, to show how they change.
 
 A `launchd` job runs `scheduling/run_daily.sh` at 10:00, 15:00, 20:00 and at
 login. It fetches the next 60 days, saves them to the `asteroid` database, backs
-the database up and uploads the backup to GitHub. The log is `~/Library/Logs/asteroid/fetch.log`.
+the database up, uploads the backup to GitHub and rebuilds the website. The log
+is `~/Library/Logs/asteroid/fetch.log`.
+
+If a later step fails, the fetch is still saved and the other steps still run,
+except that a failed backup is not uploaded. Each failure shows a notification.
+
+## Website
+
+Open `site/index.html`. The folder is replaced on every build, so make changes in
+`build_site.py` or `site_assets` instead. To rebuild it without a new fetch:
+
+```bash
+DATABASE_URL=postgresql://localhost/asteroid .venv/bin/python build_site.py
+```
+
+## Tests
 
 Run the tests with `.venv/bin/pytest`. They need PostgreSQL running and a
 database called `asteroid_test`.
