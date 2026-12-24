@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run the daily fetch, backup, upload and site build from launchd.
+# Run the daily fetch, backup, upload, site build and publishing from launchd.
 # Output goes to the log set in the job file.
 
 PROJECT="$(cd "$(dirname "$0")/.." && pwd)" || exit 1
@@ -11,7 +11,7 @@ log() {
     echo "$(date '+%Y-%m-%d %H:%M:%S') $*"
 }
 
-# Usage: report <fetch, backup, upload or site build> <reason>
+# Usage: report <fetch, backup, upload, site build or publishing> <reason>
 report() {
     log "FAILED: $2"
     osascript -e 'display notification "See ~/Library/Logs/asteroid/fetch.log" with title "Asteroid '"$1"' failed"'
@@ -45,9 +45,11 @@ elif ! caffeinate -i "$PROJECT/scheduling/upload_backup.sh" 2>&1; then
     report upload "upload_backup.sh reported an error; the local backup was saved"
 fi
 
-# Last, so that nothing it does can hold up the fetch or the backups.
+# The site comes last, so that nothing it does can hold up the fetch or the backups.
 if ! caffeinate -i "$PROJECT/.venv/bin/python" "$PROJECT/build_site.py" 2>&1; then
     report "site build" "build_site.py reported an error; the previous site was kept"
+elif ! caffeinate -i "$PROJECT/scheduling/publish_site.sh" 2>&1; then
+    report publishing "publish_site.sh reported an error; the site on this Mac is up to date"
 fi
 
 [[ $status == 0 ]] && log "done" || log "finished with errors"
