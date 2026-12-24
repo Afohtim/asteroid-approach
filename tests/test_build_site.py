@@ -132,6 +132,7 @@ def test_builds_every_page_from_real_data(conn, site):
     assert "31 objects pass" in index
     assert "Only one day is saved so far" in index
     assert "Last fetched 24 Dec 2026, 06:00 UTC" in index
+    assert 'data-fetched="2026-12-24T06:00:00+00:00"' in index
     assert len(list((folder / "approach").iterdir())) == 31
 
 

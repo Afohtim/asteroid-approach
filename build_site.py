@@ -385,7 +385,8 @@ brightness, assuming the surface reflects 5% to 25% of sunlight.</p>
 
 
 def stale_notice(fetch: Fetch) -> str:
-    return f'<p class="stale" data-fetched="{fetch.fetched_at.isoformat()}" hidden></p>'
+    fetched = fetch.fetched_at.astimezone(timezone.utc).isoformat()
+    return f'<p class="stale" data-fetched="{fetched}" hidden></p>'
 
 
 def index_page(fetch: Fetch, points: list[Point], changes: Changes | None, now: datetime) -> str:

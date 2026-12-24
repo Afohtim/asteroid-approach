@@ -1,7 +1,7 @@
 """Check the order of the daily steps and what a failure in each one stops.
 
 The real script runs in a temporary project where every step is a stand-in,
-so nothing is fetched, backed up, uploaded or shown as a notification.
+so nothing is fetched, backed up, uploaded, published or shown as a notification.
 """
 
 import os
@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 SCRIPT = Path(__file__).parent.parent / "scheduling/run_daily.sh"
-ALL_STEPS = ["fetch_daily.py", "backup.sh", "upload_backup.sh", "build_site.py"]
+ALL_STEPS = ["fetch_daily.py", "backup.sh", "upload_backup.sh", "build_site.py", "publish_site.sh"]
 
 
 def stand_in(path, body):
@@ -34,6 +34,7 @@ def run(tmp_path, database_url):
         stand_in(project / ".venv/bin/python", f"NAME=$1; {step}")
         stand_in(project / "scheduling/backup.sh", f"NAME=$0; {step}")
         stand_in(project / "scheduling/upload_backup.sh", f"NAME=$0; {step}")
+        stand_in(project / "scheduling/publish_site.sh", f"NAME=$0; {step}")
         stand_in(tmp_path / "bin/osascript", f'echo "$2" >> "{notifications}"')
         shutil.copy(SCRIPT, project / "scheduling/run_daily.sh")
 
@@ -61,9 +62,14 @@ def test_runs_every_step_in_order(run):
     "failing, steps, title",
     [
         ("fetch_daily.py", ["fetch_daily.py"], "Asteroid fetch failed"),
-        ("backup.sh", ["fetch_daily.py", "backup.sh", "build_site.py"], "Asteroid backup failed"),
+        (
+            "backup.sh",
+            ["fetch_daily.py", "backup.sh", "build_site.py", "publish_site.sh"],
+            "Asteroid backup failed",
+        ),
         ("upload_backup.sh", ALL_STEPS, "Asteroid upload failed"),
-        ("build_site.py", ALL_STEPS, "Asteroid site build failed"),
+        ("build_site.py", ALL_STEPS[:-1], "Asteroid site build failed"),
+        ("publish_site.sh", ALL_STEPS, "Asteroid publishing failed"),
     ],
 )
 def test_one_failure(run, failing, steps, title):
@@ -76,7 +82,7 @@ def test_one_failure(run, failing, steps, title):
 
 
 def test_two_failures_are_both_reported(run):
-    result, steps, notifications = run("upload_backup.sh", "build_site.py")
+    result, steps, notifications = run("upload_backup.sh", "publish_site.sh")
     assert result.returncode == 1
     assert steps == ALL_STEPS
     assert len(notifications) == 2
