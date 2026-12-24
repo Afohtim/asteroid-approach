@@ -85,16 +85,15 @@ svg .name { fill: var(--ink); font-size: 15px; font-weight: 600; }
   .map-layout { grid-template-columns: minmax(0, 740px) minmax(0, 1fr); }
   .map svg:nth-of-type(3) { display: block; }
 }
-#map-dates { max-width: 740px; margin: 0 auto 16px; }
-.map-shown { margin: 0; }
+.map-dates { max-width: 740px; margin: 0 auto 16px; }
+.map-shown { margin: 0; color: var(--soft); }
 .map-hint { display: flex; gap: 12px; align-items: center; justify-content: space-between; min-height: 36px; }
-.map-shown label { color: var(--soft); }
-.map-shown strong { margin-inline-start: 6px; font-size: 19px; font-variant-numeric: tabular-nums; }
+.map-shown strong { color: var(--ink); margin-inline-start: 6px; font-size: 19px; font-variant-numeric: tabular-nums; }
 #map-reset { flex: none; padding: 5px 14px; border: 1px solid var(--soft); border-radius: 8px; background: none; color: var(--ink); font: inherit; font-size: 14px; cursor: pointer; }
 #map-reset:disabled { visibility: hidden; }
 #map-date { display: block; width: 100%; height: 36px; margin: 0; accent-color: var(--dot); cursor: pointer; }
 #map-date:focus-visible, #map-reset:focus-visible { outline: 2px solid var(--ink); outline-offset: 0; border-radius: 8px; }
-#map-dates .note { margin: 0; font-size: 14px; }
+.map-dates .note { margin: 0; font-size: 14px; font-variant-numeric: tabular-nums; }
 .map-layout .note a { white-space: nowrap; }
 .map-edge { fill: #0f0d22; stroke: var(--soft); stroke-width: 1; }
 .map-ring { fill: none; stroke: var(--line); }

@@ -223,7 +223,6 @@
       const when = minuteText(data.start + days * 86400000);
       get("map-title").textContent = days ? "Where they will be" : "Where they are now";
       get("map-when").textContent = when;
-      get("map-shown").textContent = when;
       slider.setAttribute("aria-valuetext", when);
       reset.disabled = days === 0;
       get("map-count").textContent = items.filter((item) => item?.placed).length;
@@ -246,8 +245,7 @@
       slider.focus();
     });
     slider.value = 0; // some browsers restore the last value on reload
-    get("map-shown").textContent = get("map-when").textContent;
-    get("map-dates").hidden = false;
+    get("map-slider").hidden = false;
   };
 
   if (typeof document !== "undefined") start();
