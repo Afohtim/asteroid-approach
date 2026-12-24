@@ -131,6 +131,7 @@ def test_builds_every_page_from_real_data(conn, site):
     assert "<h1>2026 YP comes closest, at 1.41 Moon distances</h1>" in index
     assert "31 objects pass" in index
     assert "Only one day is saved so far" in index
+    assert "left out" not in index
     assert "Last fetched 24 Dec 2026, 06:00 UTC" in index
     assert 'data-fetched="2026-12-24T06:00:00+00:00"' in index
     assert len(list((folder / "approach").iterdir())) == 31
@@ -171,6 +172,20 @@ def test_changes_are_described(conn, site):
     assert "Newly predicted" in index
     assert "Its date has passed" in index
     assert "No longer predicted to come this close" in index
+
+
+def test_skipped_object_is_not_called_dropped(conn, site):
+    steady = replace(BASE, jd=BASE.jd + 30, des="2026 AB", fullname="(2026 AB)")
+    unclear = replace(steady, des="2026 AC", fullname="(2026 AC)")
+    save(conn, DAY_1, steady, unclear)
+    save(conn, DAY_1 + timedelta(days=1), steady, unclear, replace(unclear, jd=unclear.jd + 3))
+    folder = site(NOW + timedelta(days=1))
+    index = read(folder / "index.html")
+    assert "2 more were left out" in index
+    assert "Not in the latest saved data" in index
+    assert "No longer predicted" not in index
+    [page] = [t for t in map(read, (folder / "approach").iterdir()) if "<h1>2026 AC" in t]
+    assert "Not in the latest saved data. It was last expected on" in page
 
 
 def test_tiny_changes_are_left_out(conn, site):

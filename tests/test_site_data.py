@@ -167,3 +167,11 @@ def test_missed_days_compare_with_the_last_saved_fetch(conn):
     changes = latest_changes(conn)
     assert changes.since == day(1)
     assert [reason for _, reason in changes.departed] == [Departure.PASSED]
+
+
+def test_departure_is_unknown_if_the_latest_fetch_skipped_something(conn):
+    twice = on(day(30), des="TWICE")
+    save(conn, day(1), STEADY, on(day(1)), on(day(20), des="2026 AB"))
+    save(conn, day(2), STEADY, twice, twice)
+    reasons = {point.des: reason for point, reason in latest_changes(conn).departed}
+    assert reasons == {"2026 AA": Departure.PASSED, "2026 AB": Departure.UNKNOWN}

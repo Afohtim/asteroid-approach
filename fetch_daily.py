@@ -39,7 +39,7 @@ def run(database_url: str, now: datetime) -> str:
     response = parse_response(body)
 
     with psycopg.connect(database_url) as conn:
-        save_fetch(
+        result = save_fetch(
             conn,
             response,
             fetch_date=today,
@@ -48,7 +48,19 @@ def run(database_url: str, now: datetime) -> str:
             window_end=window_end,
             max_dist_au=MAX_DIST_AU,
         )
-    return f"{today}: saved {len(response.predictions)} predictions up to {window_end}"
+
+    # Skipped predictions are not in the database, so log enough to add them later.
+    for skipped in result.skipped:
+        p = skipped.prediction
+        print(
+            f"skipped {p.des}: {skipped.reason} (predicted {p.cd} TDB, jd {p.jd},"
+            f" distance {p.dist_au} au, orbit {p.orbit_id})",
+            file=sys.stderr,
+        )
+    summary = f"{today}: saved {result.saved} predictions up to {window_end}"
+    if result.skipped:
+        summary += f", skipped {len(result.skipped)} with unclear matches"
+    return summary
 
 
 def main() -> int:

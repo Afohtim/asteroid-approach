@@ -84,8 +84,9 @@ def test_every_value_is_stored_exactly(conn):
 
 
 def test_same_day_rerun_adds_nothing(conn):
-    first_id = save(conn, DAY_1, *REAL.predictions)
-    assert save(conn, DAY_1, *REAL.predictions) == first_id
+    first = save(conn, DAY_1, *REAL.predictions)
+    assert (first.saved, first.skipped) == (31, [])
+    assert save(conn, DAY_1, *REAL.predictions) == first
     assert [count(conn, t) for t in ("fetches", "approaches", "predictions")] == [1, 31, 31]
 
 
@@ -213,20 +214,72 @@ def test_two_approaches_by_one_object_stay_separate(conn):
     ]
 
 
-def test_prediction_near_two_approaches_saves_nothing(conn):
+def test_object_near_two_approaches_is_skipped(conn):
     save(conn, DAY_1, prediction(), prediction(days=15))
-    before = history(conn)
-    with pytest.raises(StoreError, match="could match approaches"):
-        save(conn, DAY_2, prediction(des="2026 AA"), prediction(days=7))
-    assert history(conn) == before
-    assert count(conn, "fetches") == 1
+    result = save(conn, DAY_2, prediction(des="2026 AA"), prediction(days=7))
+    assert result.saved == 1
+    [skipped] = result.skipped
+    assert skipped.prediction == prediction(days=7)
+    assert "could match approaches" in skipped.reason
+    assert conn.execute(
+        "SELECT des FROM predictions WHERE fetch_id = %s", (result.id,)
+    ).fetchall() == [("2026 AA",)]
+    assert conn.execute(
+        "SELECT row_count FROM fetches WHERE id = %s", (result.id,)
+    ).fetchone() == (2,)
 
 
-def test_two_predictions_near_one_approach_saves_nothing(conn):
+def test_two_predictions_near_one_approach_are_both_skipped(conn):
     save(conn, DAY_1, prediction())
     before = history(conn)
-    with pytest.raises(StoreError, match="several predictions"):
-        save(conn, DAY_2, prediction(days=-3), prediction(days=3))
+    result = save(
+        conn, DAY_2, prediction(days=-3), prediction(des="2026 AA"), prediction(days=3)
+    )
+    assert [s.prediction.jd for s in result.skipped] == [BASE.jd - 3, BASE.jd + 3]
+    assert "several predictions match" in result.skipped[0].reason
+    assert history(conn)[:1] == before
+    assert result.saved == 1
+
+
+def test_every_prediction_of_an_unclear_object_is_skipped(conn):
+    # The one at 40 days would match on its own, but the object is unclear.
+    save(conn, DAY_1, prediction(), prediction(days=15), prediction(days=40))
+    result = save(conn, DAY_2, prediction(des="2026 AA"), prediction(days=7), prediction(days=40))
+    assert len(result.skipped) == 2
+    assert result.saved == 1
+
+
+def test_object_listed_twice_at_one_time_is_skipped(conn):
+    result = save(conn, DAY_1, prediction(), prediction(), prediction(des="2026 AA"))
+    assert len(result.skipped) == 2
+    assert "more than once" in result.skipped[0].reason
+    assert conn.execute("SELECT des FROM approaches").fetchall() == [("2026 AA",)]
+
+
+def test_skipped_object_is_matched_again_once_clear(conn):
+    save(conn, DAY_1, prediction(), prediction(days=15), prediction(des="2026 AA"))
+    [first] = conn.execute(
+        "SELECT id FROM approaches WHERE des = %s AND first_jd = %s", (BASE.des, BASE.jd)
+    ).fetchone()
+    save(conn, DAY_2, prediction(days=7), prediction(des="2026 AA"))
+    result = save(conn, DAY_3, prediction(days=1), prediction(des="2026 AA"))
+    assert result.skipped == []
+    assert (DAY_3, first, BASE.jd + 1) in history(conn)
+
+
+def test_rerun_can_skip_an_object(conn):
+    save(conn, DAY_1, prediction(), prediction(days=15))
+    save(conn, DAY_2, prediction(days=1), prediction(des="2026 AA"))
+    result = save(conn, DAY_2, prediction(days=7), prediction(des="2026 AA"))
+    assert len(result.skipped) == 1
+    assert len(history(conn)) == 3  # two from day 1, and 2026 AA
+
+
+def test_nothing_is_saved_if_every_match_is_unclear(conn):
+    save(conn, DAY_1, prediction(), prediction(days=15))
+    before = history(conn)
+    with pytest.raises(StoreError, match="every match"):
+        save(conn, DAY_2, prediction(days=7))
     assert history(conn) == before
     assert count(conn, "fetches") == 1
 

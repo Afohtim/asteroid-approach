@@ -1,6 +1,7 @@
 """Match predictions to approaches and save one day's fetch."""
 
 from collections import defaultdict
+from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 
@@ -15,6 +16,21 @@ class StoreError(Exception):
     """The fetch cannot be saved without risking the stored history."""
 
 
+@dataclass(frozen=True)
+class Skipped:
+    """A prediction that was not saved, because its match was unclear."""
+
+    prediction: Prediction
+    reason: str
+
+
+@dataclass(frozen=True)
+class SavedFetch:
+    id: int
+    saved: int
+    skipped: list[Skipped]
+
+
 def save_fetch(
     conn: psycopg.Connection,
     response: CadResponse,
@@ -24,11 +40,12 @@ def save_fetch(
     window_start: date,
     window_end: date,
     max_dist_au: Decimal,
-) -> int:
+) -> SavedFetch:
     """Save a day's response, replacing any earlier one for that day.
 
+    Objects with an unclear match are left out and returned as skipped.
     Everything happens in one transaction, so an error leaves the database
-    as it was. Returns the fetch ID.
+    as it was.
     """
     # A normal window has about 30 approaches, so an empty result is more
     # likely a fault at the API, and saving it could wipe a good fetch.
@@ -66,8 +83,10 @@ def save_fetch(
         known = _latest_times(conn, {p.des for p in response.predictions})
         # Match everything before creating approaches, so that two new
         # approaches by one object are not matched to each other.
-        matches = match_predictions(response.predictions, known)
-        for prediction, approach_id in zip(response.predictions, matches):
+        matches, skipped = match_predictions(response.predictions, known)
+        if not matches:
+            raise StoreError(f"every match for {fetch_date} is unclear, so nothing was saved")
+        for prediction, approach_id in matches:
             if approach_id is None:
                 approach_id = _take_closest(reusable, prediction)
                 if approach_id is None:
@@ -83,39 +102,46 @@ def save_fetch(
             WHERE NOT EXISTS (SELECT 1 FROM predictions p WHERE p.approach_id = a.id)
             """
         )
-    return fetch_id
+    return SavedFetch(fetch_id, len(matches), skipped)
 
 
 def match_predictions(
     predictions: list[Prediction],
     known: dict[str, list[tuple[int, Decimal]]],
-) -> list[int | None]:
-    """Return the approach ID for each prediction, or None if it is new.
+) -> tuple[list[tuple[Prediction, int | None]], list[Skipped]]:
+    """Pair each prediction with its approach ID, or None if it is new.
 
     known maps a designation to its approaches as (ID, latest predicted time).
-    Raises StoreError instead of guessing when a match is ambiguous.
+    If any match for an object is unclear, all of its predictions are skipped
+    instead of guessing, because one wrong match could make the others wrong.
     """
     matches = []
+    unclear = {}
     claimed = set()
+    seen = set()
     for prediction in predictions:
+        des = prediction.des
         nearby = [
             approach_id
-            for approach_id, jd in known.get(prediction.des, [])
+            for approach_id, jd in known.get(des, [])
             if abs(prediction.jd - jd) <= MATCH_WINDOW_DAYS
         ]
-        if len(nearby) > 1:
-            raise StoreError(
-                f"{prediction.des} at {prediction.cd} could match approaches {nearby}"
-            )
         approach_id = nearby[0] if nearby else None
-        if approach_id in claimed:
-            raise StoreError(
-                f"several predictions for {prediction.des} match approach {approach_id}"
-            )
+        if len(nearby) > 1:
+            ids = " and ".join(map(str, sorted(nearby)))
+            unclear.setdefault(des, f"{prediction.cd} could match approaches {ids}")
+        elif approach_id in claimed:
+            unclear.setdefault(des, f"several predictions match approach {approach_id}")
+        elif (des, prediction.jd) in seen:
+            unclear.setdefault(des, f"{prediction.cd} is listed more than once")
         if approach_id is not None:
             claimed.add(approach_id)
-        matches.append(approach_id)
-    return matches
+        seen.add((des, prediction.jd))
+        matches.append((prediction, approach_id))
+    return (
+        [(p, approach_id) for p, approach_id in matches if p.des not in unclear],
+        [Skipped(p, unclear[p.des]) for p in predictions if p.des in unclear],
+    )
 
 
 def _check_not_older_than_latest(conn: psycopg.Connection, fetch_date: date) -> None:
