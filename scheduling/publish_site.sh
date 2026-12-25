@@ -8,9 +8,10 @@ PROJECT="$(cd "$(dirname "$0")/.." && pwd)"
 SITE_DIR="${SITE_DIR:-$PROJECT/site}"
 PUBLISH_DIR="${PUBLISH_DIR:-$PROJECT/site-publish}"
 PUBLISH_REMOTE="${PUBLISH_REMOTE:-git@github.com:Afohtim/asteroid-site.git}"
-# GitHub's no-reply address, because anyone can read these commits.
-AUTHOR_NAME="Afohtim"
-AUTHOR_EMAIL="37175779+Afohtim@users.noreply.github.com"
+# Not a real person's address, so that GitHub does not count these automatic
+# commits as anyone's contributions. Uploading uses the SSH key, not this.
+AUTHOR_NAME="Asteroid tracker bot"
+AUTHOR_EMAIL="bot@asteroid.invalid"
 # Fail instead of waiting for a password or a dead connection.
 export GIT_TERMINAL_PROMPT=0
 export GIT_SSH_COMMAND="ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15"

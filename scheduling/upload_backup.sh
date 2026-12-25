@@ -4,11 +4,14 @@
 
 set -euo pipefail
 
-PROJECT="$(cd "$(dirname "$0")/.." && pwd)"
 PG_BIN="${PG_BIN:-/opt/homebrew/opt/postgresql@17/bin}"
 BACKUP_DIR="${BACKUP_DIR:-$HOME/Backups/asteroid}"
 UPLOAD_DIR="${UPLOAD_DIR:-$HOME/Backups/asteroid-github}"
 UPLOAD_REMOTE="${UPLOAD_REMOTE:-git@github.com:Afohtim/asteroid-backups.git}"
+# Not a real person's address, so that GitHub does not count these automatic
+# commits as anyone's contributions. Uploading uses the SSH key, not this.
+AUTHOR_NAME="Asteroid tracker bot"
+AUTHOR_EMAIL="bot@asteroid.invalid"
 # Fail instead of waiting for a password or a dead connection.
 export GIT_TERMINAL_PROMPT=0
 export GIT_SSH_COMMAND="ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15"
@@ -31,8 +34,7 @@ cd "$UPLOAD_DIR"
 "$PG_BIN/pg_restore" --no-owner --no-privileges --file=asteroid.sql "$newest"
 git add asteroid.sql
 if ! git diff --cached --quiet; then
-    git -c user.name="$(git -C "$PROJECT" config user.name)" \
-        -c user.email="$(git -C "$PROJECT" config user.email)" \
+    git -c user.name="$AUTHOR_NAME" -c user.email="$AUTHOR_EMAIL" \
         commit --quiet -m "Backup $(basename "$newest" .dump)"
 fi
 
