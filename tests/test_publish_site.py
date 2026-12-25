@@ -62,10 +62,11 @@ def test_publishes_only_the_site(publish, remote):
     assert git(remote, "show", "main:index.html") == "first"
 
 
-def test_commits_hide_the_email(publish, remote):
+def test_commits_are_made_by_the_bot(publish, remote):
+    # GitHub would count them as the owner's contributions otherwise.
     publish()
-    people = git(remote, "log", "--format=%ae %ce", "main").split()
-    assert people == ["37175779+Afohtim@users.noreply.github.com"] * 2
+    people = git(remote, "log", "--format=%an <%ae>%n%cn <%ce>", "main").splitlines()
+    assert people == ["Asteroid tracker bot <bot@asteroid.invalid>"] * 2
 
 
 def test_updates_and_removes_pages(publish, remote, site):
