@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- Installed as a copy in ~/Library/LaunchAgents. launchd needs full paths,
-     so update them here and reinstall if the project moves. -->
+<!-- asteroid.sh start installs a copy in ~/Library/LaunchAgents, with the real folders
+     in place of PROJECT_FOLDER and HOME_FOLDER, because launchd needs full paths. -->
 <plist version="1.0">
 <dict>
     <key>Label</key>
@@ -9,7 +9,7 @@
     <key>ProgramArguments</key>
     <array>
         <string>/bin/bash</string>
-        <string>/Users/you/Dev/vibe/asteroid/scheduling/run_daily.sh</string>
+        <string>PROJECT_FOLDER/scheduling/run_daily.sh</string>
     </array>
     <key>RunAtLoad</key>
     <true/>
@@ -20,8 +20,8 @@
         <dict><key>Hour</key><integer>20</integer><key>Minute</key><integer>0</integer></dict>
     </array>
     <key>StandardOutPath</key>
-    <string>/Users/you/Library/Logs/asteroid/fetch.log</string>
+    <string>HOME_FOLDER/Library/Logs/asteroid/fetch.log</string>
     <key>StandardErrorPath</key>
-    <string>/Users/you/Library/Logs/asteroid/fetch.log</string>
+    <string>HOME_FOLDER/Library/Logs/asteroid/fetch.log</string>
 </dict>
 </plist>

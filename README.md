@@ -76,6 +76,29 @@ project folder.
    DATABASE_URL=postgresql://localhost/asteroid .venv/bin/python fetch_daily.py
    ```
 
+## Everyday commands
+
+On a Mac, run `./asteroid.sh` for a menu, or add a command:
+
+```bash
+./asteroid.sh status
+```
+
+| Command | What it does |
+|---|---|
+| `start` | Turns the daily job on. It also does one run now |
+| `stop` | Turns the daily job off, until you start it again |
+| `status` | Shows what is on, how the last run went, and if the live site is up to date |
+| `update` | Does a full run now: fetch, back up, build and publish |
+| `local`, `live`, `github` | Open the page on this Mac, the public website, or the code |
+| `rebuild` | Rebuilds the page from saved data and opens it, without publishing |
+| `publish` | Puts the page on this Mac online |
+| `log` | Shows the last three runs |
+| `test` | Runs all the tests |
+
+The daily job runs at 10:00, 15:00 and 20:00, and at login. If you move the project,
+use `stop`, delete `~/Library/LaunchAgents/local.asteroid.fetch.plist`, and use `start`.
+
 ## Changing the database
 
 The tables are defined by the numbered files in `migrations/`. To change them, add the
