@@ -81,6 +81,8 @@ do_start() {
     if [[ ! -f "$INSTALLED" ]]; then
         local job_file
         job_file="$(cat "$PROJECT/scheduling/$JOB.plist")" || return 1
+        # In newer versions of bash, & would mean the replaced text. Older ones lack the setting.
+        shopt -u patsub_replacement 2> /dev/null
         job_file="${job_file//PROJECT_FOLDER/$(xml_text "$PROJECT")}"
         job_file="${job_file//HOME_FOLDER/$(xml_text "$HOME")}"
         mkdir -p "$(dirname "$INSTALLED")"
