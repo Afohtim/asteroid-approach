@@ -301,8 +301,8 @@ def sky_chart(points: list[Point], closest: Point, fetch: Fetch, now: datetime) 
     has_arrows = False
     svgs = []
     for width in CHART_WIDTHS:
-        height = 400 if width < 700 else 460
-        left, right, upper, lower = 44, width - 10, 30, height - 34
+        height = 418 if width < 700 else 478
+        left, right, upper, lower = 44, width - 10, 48, height - 34
 
         def x(moment):
             days = (moment - start) / timedelta(days=1)
@@ -338,6 +338,13 @@ def sky_chart(points: list[Point], closest: Point, fetch: Fetch, now: datetime) 
             for p in points
         }
         dots, all_lines = [], []
+        now_x = x(now)
+        if left <= now_x <= right:  # not if the last fetch is older than the whole chart
+            parts.append(
+                f'<line class="now" x1="{now_x:.1f}" x2="{now_x:.1f}" y1="{upper - 8}" y2="{lower}"/>'
+                f'<text x="{now_x:.1f}" y="{upper - 13}" text-anchor="middle">Now</text>'
+            )
+            all_lines.append((now_x, upper - 8, now_x, lower))
         for point in points:
             moment = utc_time(point.jd)
             px, py = spots[point.approach_id]
@@ -385,7 +392,7 @@ def sky_chart(points: list[Point], closest: Point, fetch: Fetch, now: datetime) 
             )
         parts.append(f'<text class="name" x="{text_x:.1f}" y="{text_y:.1f}">{escape(name)}</text>')
         svgs.append(_svg(width, height, "Approaches by date and distance", parts))
-    note = "The lines show the dates and distances each approach could have."
+    note = "The lines through the dots show the dates and distances each approach could have."
     if has_arrows:
         note += " An arrow means the range continues beyond the chart."
     return f'<div class="chart">{"".join(svgs)}</div><p class="chart-note">{note}</p>'
@@ -849,6 +856,20 @@ brightness, assuming the surface reflects 5% to 25% of sunlight.</p>
 """
 
 
+# The map used to have its own page, so links to it still have to work.
+MOVED = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Asteroid tracker</title>
+<meta http-equiv="refresh" content="0; url=index.html">
+<link rel="canonical" href="{SITE_URL}">
+</head>
+<body><p>The map is now on <a href="index.html">the main page</a>.</p></body>
+</html>
+"""
+
+
 def stale_notice(fetch: Fetch) -> str:
     fetched = fetch.fetched_at.astimezone(timezone.utc).isoformat()
     return f'<p class="stale" data-fetched="{fetched}" hidden></p>'
@@ -860,56 +881,13 @@ def closest_of(points: list[Point], now: datetime) -> Point:
     return min(ahead or points, key=lambda p: p.dist_au)
 
 
-def index_page(fetch: Fetch, points: list[Point], changes: Changes | None, now: datetime) -> str:
-    closest = closest_of(points, now)
-    verb = "comes" if utc_time(closest.jd) >= now else "came"
-    rows = [
-        (
-            "passed" if utc_time(p.jd) < now else "",
-            [when_cell(p), link(p), distance_cell(p), f"{p.v_rel_km_s:.1f} km/s", format_size(p.h_mag)],
-        )
-        for p in points
-    ]
-    count = "1 object passes" if len(points) == 1 else f"{len(points)} objects pass"
-    left_out = fetch.row_count - len(points)
-    left_out_note = (
-        f" {left_out} more {'was' if left_out == 1 else 'were'} left out, because"
-        " the match with earlier predictions was unclear."
-        if left_out
-        else ""
-    )
-    body = f"""<header class="sky">
-{stale_notice(fetch)}
-<h1>{escape(name_of(closest))} {verb} closest, at {format_moon(closest.dist_au)} Moon distances</h1>
-<p>It passes Earth on {format_when(closest)}. In all, {count} within
-{format_moon(0.05)} Moon distances between {format_day(fetch.window_start)} and {format_day(fetch.window_end)}.{left_out_note}</p>
-{sky_chart(points, closest, fetch, now)}
-<p class="chart-note"><a href="map.html">See where they are now, on a map from above</a></p>
-</header>
-<main>
-<section class="raised">
-{changes_section(changes)}
-</section>
-<section>
-<h2>Every approach, by date</h2>
-{table(["Date", "Object", "Moon distances", "Speed", "Estimated size"], rows)}
-</section>
-</main>"""
-    # No names or dates, because apps keep a link's preview long after sharing.
-    description = (
-        "Asteroids and comets passing close to Earth in the next 60 days,"
-        " and how NASA's predictions for them change. Updated daily."
-    )
-    return page("Asteroid tracker", description, body, fetch)
-
-
 MAP_KEY = [
     ('<circle class="map-earth" cx="12" cy="10" r="5"/>', "Earth"),
     ('<circle class="map-moon-orbit" cx="12" cy="10" r="8"/>'
      '<circle class="map-moon" cx="18" cy="5" r="3.5"/>', "The Moon, and its average distance"),
     ('<circle class="mark" cx="12" cy="10" r="5.5"/>', "Above the plane, to the north"),
     ('<g class="below"><circle class="mark" cx="12" cy="10" r="5.5"/></g>', "Below the plane, to the south"),
-    ('<g class="closest"><circle class="mark" cx="12" cy="10" r="7"/></g>', "Comes closest of all"),
+    ('<g class="closest"><circle class="mark" cx="12" cy="10" r="7"/></g>', "Closest still to come"),
     ('<g class="map-lines"><path class="map-arrow" d="M1 10H18"/>'
      '<path class="map-head" d="M23 10L14 5.5L14 14.5Z"/></g>',
      f"Where it goes in the next {ARROW_DAYS} days, to scale"),
@@ -920,13 +898,14 @@ MAP_KEY = [
 ]
 
 
-def map_page(
+def map_section(
     fetch: Fetch,
     points: list[Point],
     daily: dict[int, list[DailyPosition]],
     sky: dict[int, Direction],
     now: datetime,
 ) -> str:
+    """The map of where everything is, with its slider, key and table."""
     placed, uncertain, missing = [], [], []
     for point in points:
         item = map_object(
@@ -971,12 +950,12 @@ def map_page(
     ]
     headings = ["Object", "Moon distances", "Above or below", "Direction to within", "Closest"]
     positions = (
-        f"""<section class="raised" id="map-table">
-<h2>Every object on the map, nearest first</h2>
+        f"""<details id="map-table">
+<summary>Every object on the map, nearest first</summary>
 <p class="note">These are real distances. On the map, an object far above or below the plane looks
 closer to Earth than it is.</p>
 {table(headings, rows)}
-</section>"""
+</details>"""
         if placed
         else ""
     )
@@ -986,15 +965,11 @@ closer to Earth than it is.</p>
 <div class="map-hint"><p class="note">Drag to see where they will be, as predicted now.</p>
 <button type="button" id="map-reset" disabled>Back to now</button></div>
 </div>"""
-    body = f"""<header class="sky">
-<p><a href="index.html">All approaches</a></p>
-{stale_notice(fetch)}
-<h1 id="map-title">Where they are now</h1>
-<p>Looking down on the plane of Earth's orbit from the north, with Earth
+    return f"""<section>
+<h2 id="map-title">Where they are now</h2>
+<p class="note">Looking down on the plane of Earth's orbit from the north, with Earth
 in the middle. The rings are Moon distances from Earth.</p>
-</header>
-<main>
-<section class="map-layout">
+<div class="map-layout">
 <div>
 <div class="map-dates">
 <p class="map-shown">Date <strong id="map-when">{format_minute(now)}</strong></p>
@@ -1004,28 +979,73 @@ in the middle. The rings are Moon distances from Earth.</p>
 {map_chart(placed, closest_of(points, now), now)}
 </div>
 <div>
-<h2>Key</h2>
+<h3>Key</h3>
 <ul class="map-key">{key}</ul>
 {left_out}
 </div>
-</section>
+</div>
 {positions}
-</main>
+</section>
 {json_script("map-data", data) + '<script src="map.js"></script>' if placed else ""}"""
-    description = (
-        "A map of the asteroids and comets passing close to Earth in the next 60 days,"
-        " showing where each one is and where it is heading. Updated daily."
+
+
+def index_page(
+    fetch: Fetch,
+    points: list[Point],
+    changes: Changes | None,
+    daily: dict[int, list[DailyPosition]],
+    sky: dict[int, Direction],
+    now: datetime,
+) -> str:
+    closest = closest_of(points, now)
+    verb = "comes" if utc_time(closest.jd) >= now else "came"
+    rows = [
+        (
+            "passed" if utc_time(p.jd) < now else "",
+            [when_cell(p), link(p), distance_cell(p), f"{p.v_rel_km_s:.1f} km/s", format_size(p.h_mag)],
+        )
+        for p in points
+    ]
+    count = "1 object passes" if len(points) == 1 else f"{len(points)} objects pass"
+    left_out = fetch.row_count - len(points)
+    left_out_note = (
+        f" {left_out} more {'was' if left_out == 1 else 'were'} left out, because"
+        " the match with earlier predictions was unclear."
+        if left_out
+        else ""
     )
-    return page("Map of approaches", description, body, fetch, "map.html")
+    body = f"""<header class="sky">
+{stale_notice(fetch)}
+<h1>{escape(name_of(closest))} {verb} closest, at {format_moon(closest.dist_au)} Moon distances</h1>
+<p>It passes Earth on {format_when(closest)}. In all, {count} within
+{format_moon(0.05)} Moon distances between {format_day(fetch.window_start)} and {format_day(fetch.window_end)}.{left_out_note}</p>
+{sky_chart(points, closest, fetch, now)}
+</header>
+<main>
+{map_section(fetch, points, daily, sky, now)}
+<section class="raised">
+{changes_section(changes)}
+</section>
+<section>
+<h2>Every approach, by date</h2>
+{table(["Date", "Object", "Moon distances", "Speed", "Estimated size"], rows)}
+</section>
+</main>"""
+    # No names or dates, because apps keep a link's preview long after sharing.
+    description = (
+        "Asteroids and comets passing close to Earth in the next 60 days,"
+        " and how NASA's predictions for them change. Updated daily."
+    )
+    return page("Asteroid tracker", description, body, fetch)
 
 
 def changes_section(changes: Changes | None) -> str:
     if changes is None:
         return (
-            "<h2>What changed</h2><p class=\"note\">Only one day is saved so far. "
+            "<h2>What changed in the data</h2><p class=\"note\">Only one day is saved so far. "
             "Changes appear here after the next day's fetch.</p>"
         )
-    parts = [f"<h2>What changed since {format_day(changes.since)}</h2>"]
+    parts = [f"<h2>What changed in the data since {format_day(changes.since)}</h2>"]
 
     # Leave out shifts that would be shown as zero.
     farther = [m for m in changes.moved if abs(moon_distances(m.dist_change_au)) >= 0.01]
@@ -1056,14 +1076,14 @@ def changes_section(changes: Changes | None) -> str:
     if changes.arrived:
         blocks.append(
             _block(
-                "Arrived", None, ["Object", "Why", "Date"],
+                "Added to the list", None, ["Object", "Why", "Closest approach"],
                 [("", [link(p), ARRIVAL_TEXT[why], format_when(p)]) for p, why in changes.arrived],
             )
         )
     if changes.departed:
         blocks.append(
             _block(
-                "Left", None, ["Object", "Why", "Date"],
+                "Removed from the list", None, ["Object", "Why", "Closest approach"],
                 [("", [link(p), DEPARTURE_TEXT[why], format_when(p)]) for p, why in changes.departed],
             )
         )
@@ -1204,8 +1224,8 @@ def build(conn: psycopg.Connection, output: Path, now: datetime) -> int:
         shutil.copytree(ASSETS, new)
         (new / MARKER).touch()
         (new / "approach").mkdir()
-        (new / "index.html").write_text(index_page(fetch, points, changes, now), "utf-8")
-        (new / "map.html").write_text(map_page(fetch, points, daily, sky, now), "utf-8")
+        (new / "index.html").write_text(index_page(fetch, points, changes, daily, sky, now), "utf-8")
+        (new / "map.html").write_text(MOVED, "utf-8")
         some_skipped = len(points) < fetch.row_count
         for approach_id, saved in approaches.items():
             path = new / "approach" / f"{approach_id}.html"
@@ -1215,7 +1235,7 @@ def build(conn: psycopg.Connection, output: Path, now: datetime) -> int:
         if output.exists():
             output.rename(Path(work) / "old")
         new.rename(output)
-    return len(approaches) + 2
+    return len(approaches) + 1
 
 
 def main() -> int:

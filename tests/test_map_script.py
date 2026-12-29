@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 import build_site
-from build_site import closest_of, julian_date, map_page
+from build_site import closest_of, julian_date, map_section
 from cad_api import parse_response
 from site_data import DailyPosition, Direction, Fetch, Point
 
@@ -111,10 +111,10 @@ def assert_same(ours, expected, where):
 
 def compare(points, daily, sky, fetch, now, days, monkeypatch):
     """Check the script against Python on each of these days after now."""
-    first = map_page(fetch, points, daily, sky, now)
+    first = map_section(fetch, points, daily, sky, now)
     top = closest_of(points, now)  # stays the same while the slider moves
     monkeypatch.setattr(build_site, "closest_of", lambda points, now: top)
-    pages = [map_page(fetch, points, daily, sky, now + timedelta(days=d)) for d in days]
+    pages = [map_section(fetch, points, daily, sky, now + timedelta(days=d)) for d in days]
     job = {
         "data": page_data(first),
         "headings": re.findall(r'<th scope="col">(.*?)</th>', first),
@@ -149,7 +149,7 @@ def test_slider_draws_what_python_would(monkeypatch):
 
 def test_page_carries_the_data_for_the_whole_slider():
     points, daily, sky = scene()
-    html = map_page(FETCH, points, daily, sky, NOW)
+    html = map_section(FETCH, points, daily, sky, NOW)
     data = page_data(html)
     assert 'max="60" step="0.25"' in html
     assert data["last"] == 60
@@ -162,18 +162,18 @@ def test_page_carries_the_data_for_the_whole_slider():
 
 def test_slider_stops_where_the_saved_days_end():
     points, daily, sky = scene()
-    html = map_page(FETCH, points, daily, sky, NOW + timedelta(days=1.5))
+    html = map_section(FETCH, points, daily, sky, NOW + timedelta(days=1.5))
     assert page_data(html)["last"] == 59
 
 
 def test_text_at_the_top_does_not_change_with_the_slider():
     # Otherwise it can wrap differently, and move the map while someone drags.
-    html = map_page(FETCH, *scene(), NOW)
-    header = re.search("<header.*?</header>", html, re.S)[0]
-    assert re.findall('id="(.*?)"', header) == ["map-title"]
+    html = map_section(FETCH, *scene(), NOW)
+    above = html.split('<div class="map-dates">')[0]
+    assert re.findall('id="(.*?)"', above) == ["map-title"]
 
 
 def test_slider_is_hidden_until_the_script_runs():
-    html = map_page(FETCH, *scene(), NOW)
+    html = map_section(FETCH, *scene(), NOW)
     assert '<div id="map-slider" hidden>' in html
     assert '<script src="map.js"></script>' in html

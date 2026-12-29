@@ -59,11 +59,12 @@ a:focus-visible, .pt:focus-visible { outline: 2px solid var(--ink); outline-offs
   .chart svg:nth-of-type(3) { display: none; }
   .chart svg:nth-of-type(4) { display: block; }
 }
-.chart-note { margin-block: 14px 0; font-size: 14px; }
+.chart-note { margin-block: 14px 0; color: var(--soft); font-size: 14px; }
 svg text { fill: var(--soft); font-size: 13px; font-variant-numeric: tabular-nums; }
 svg .name { fill: var(--ink); font-size: 15px; font-weight: 600; }
 .grid { stroke: var(--line); stroke-width: 1; }
 .reference { stroke: var(--soft); stroke-width: 1.5; stroke-dasharray: 6 4; }
+.now { stroke: var(--soft); stroke-width: 2; stroke-linecap: round; stroke-dasharray: 0 6; }
 .leader { stroke: var(--ink); stroke-width: 1; }
 .earth { stroke: #6aabf1; stroke-width: 3; }
 .trend { fill: none; stroke: var(--dot); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
@@ -77,15 +78,24 @@ svg .name { fill: var(--ink); font-size: 15px; font-weight: 600; }
 .passed .mark { opacity: 0.45; }
 .pt:hover .mark, .pt:focus .mark { fill: var(--ink); opacity: 1; }
 
-/* The map is drawn at three widths. */
-.map-layout { display: grid; gap: 24px 56px; }
+/* The map is drawn at three widths. It also shrinks on low screens, so that the
+   slider and the whole map can be seen together. */
+.map-layout { --map: clamp(340px, 100vh - 170px, 740px); display: grid; gap: 24px 56px; margin-top: 24px; }
 .map-layout > div { width: 100%; }
-.map-layout .map { width: 100%; max-width: 740px; margin: 0 auto; }
+.map-layout .map { width: 100%; max-width: var(--map); margin: 0 auto; }
 @media (min-width: 1160px) {
-  .map-layout { grid-template-columns: minmax(0, 740px) minmax(0, 1fr); }
+  .map-layout { grid-template-columns: minmax(0, var(--map)) minmax(0, 1fr); }
   .map svg:nth-of-type(3) { display: block; }
 }
-.map-dates { max-width: 740px; margin: 0 auto 16px; }
+@media (min-width: 780px) and (max-height: 780px) {
+  .map svg:nth-of-type(2) { display: block; }
+  .map svg:nth-of-type(3) { display: none; }
+}
+@media (min-width: 540px) and (max-height: 500px) {
+  .map svg:nth-of-type(1) { display: block; }
+  .map svg:nth-of-type(2), .map svg:nth-of-type(3) { display: none; }
+}
+.map-dates { max-width: var(--map); margin: 0 auto 16px; }
 .map-shown { margin: 0; color: var(--soft); }
 .map-hint { display: flex; gap: 12px; align-items: center; justify-content: space-between; min-height: 36px; }
 .map-shown strong { color: var(--ink); margin-inline-start: 6px; font-size: 19px; font-variant-numeric: tabular-nums; }
@@ -115,9 +125,13 @@ svg .name { fill: var(--ink); font-size: 15px; font-weight: 600; }
 .below.closest .mark { stroke: var(--accent); }
 .map-name { pointer-events: none; paint-order: stroke; stroke: #0f0d22; stroke-width: 3px; stroke-linejoin: round; }
 svg .map-name.closest { fill: var(--ink); font-weight: 600; }
+.map-layout > div > h3:first-child { margin-top: 0; }
 .map-key { display: grid; gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; font-size: 15px; }
 .map-key li { display: flex; gap: 12px; align-items: center; }
 .map-key svg { flex: none; overflow: visible; }
+#map-table { margin-top: 28px; }
+#map-table summary { width: fit-content; padding-block: 8px; font-size: 17px; font-weight: 600; cursor: pointer; }
+#map-table summary:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; border-radius: 4px; }
 
 #tip {
   position: fixed;

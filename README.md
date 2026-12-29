@@ -7,7 +7,7 @@ them.
 
 **See it live: [afohtim.github.io/asteroid-site](https://afohtim.github.io/asteroid-site/)**
 
-[![The website's main chart, showing 31 approaches by date and distance from Earth](docs/screenshot.png)](https://afohtim.github.io/asteroid-site/)
+[![The website's main chart, showing 30 approaches by date and distance from Earth, with a line for the current time](docs/screenshot.png)](https://afohtim.github.io/asteroid-site/)
 
 I built this with [Claude Code](https://claude.com/product/claude-code): I chose the
 design and approved each step, and it wrote the code and tests.

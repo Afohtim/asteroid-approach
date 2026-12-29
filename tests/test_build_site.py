@@ -246,6 +246,20 @@ def test_builds_every_page_from_real_data(conn, site):
     assert len(list((folder / "approach").iterdir())) == 31
 
 
+def test_chart_marks_the_current_time(conn, site):
+    save(conn, DAY_1, BASE)
+
+    def lines(now):
+        text = read(site(now) / "index.html")
+        return [float(x) for x in re.findall(r'<line class="now" x1="([\d.]+)"', text)]
+
+    start = datetime(2026, 12, 24, tzinfo=timezone.utc)
+    assert lines(start) == [44] * 4  # one for each width the chart is drawn at
+    # Halfway through the 60 days is halfway across.
+    assert lines(start + timedelta(days=30)) == [44 + (w - 10 - 44) / 2 for w in build_site.CHART_WIDTHS]
+    assert lines(start + timedelta(days=61)) == []
+
+
 def test_every_link_and_file_exists(conn, site):
     save(conn, DAY_1, *REAL)
     save(conn, DAY_1 + timedelta(days=1), *REAL[1:])
@@ -275,7 +289,8 @@ def test_changes_are_described(conn, site):
         replace(steady, jd=steady.jd + 2, dist_au=steady.dist_au - Decimal("0.01")),
     )
     index = read(site(NOW + timedelta(days=1)) / "index.html")
-    assert "What changed since 24 Dec 2026" in index
+    assert "What changed in the data since 24 Dec 2026" in index
+    assert "<h3>Added to the list</h3>" in index and "<h3>Removed from the list</h3>" in index
     assert "3.89 closer" in index
     assert "2.0 days later" in index
     assert "Newly predicted" in index
@@ -417,7 +432,8 @@ def test_names_are_escaped(conn, site):
     folder = site()
     for path in folder.rglob("*.html"):
         assert '<script>"x"' not in read(path)
-        assert "&lt;script&gt;" in read(path)
+        if path.name != "map.html":  # only leads to the main page
+            assert "&lt;script&gt;" in read(path)
 
 
 # --- Replacing the last build ---
@@ -556,12 +572,18 @@ def on_map(text, name):
     return re.search(rf'<a class="(pt[^"]*)"[^>]*data-tip="([^"]*{name}[^"]*)".*?</a>', text, re.S)
 
 
-def test_map_page(conn, site):
+def map_part(folder):
+    """The main page's map section, without the other chart and tables."""
+    text = read(folder / "index.html")
+    return text[text.index('id="map-title"'):text.index("What changed")]
+
+
+def test_map(conn, site):
     names = {n: replace(NEAR, des=f"2026 A{n}", fullname=f"(2026 A{n})") for n in "NSFU"}
     names["N"] = replace(names["N"], dist_au=MOON_AU * 2)
     save(conn, DAY_1, *names.values())
     fill_map(conn, U=36000)
-    text = read(site() / "map.html")
+    text = map_part(site())
 
     assert "3</span> of the 4 tracked objects" in text
     north, south, far = (on_map(text, f"2026 A{n}") for n in "NSF")
@@ -577,25 +599,38 @@ def test_map_page(conn, site):
     assert all(f"2026 A{n}</a>" in table for n in "NSF")
 
 
-def test_map_page_before_any_positions(conn, site):
+def test_map_before_any_positions(conn, site):
     save(conn, DAY_1, NEAR)
-    text = read(site() / "map.html")
+    text = map_part(site())
     assert "0</span> of the 1 tracked objects" in text
     assert re.search("No position yet.*2026 AB</a>", text, re.S)
     assert "Every object on the map" not in text
 
 
-def test_main_page_keeps_its_chart_and_links_to_the_map(conn, site):
+def test_main_page_shows_the_chart_and_then_the_map(conn, site):
     save(conn, DAY_1, *REAL)
     text = read(site() / "index.html")
-    assert 'aria-label="Approaches by date and distance"' in text
-    assert 'href="map.html"' in text
-    assert "map-ring" not in text
+    order = [
+        "<h1>",
+        'aria-label="Approaches by date and distance"',
+        'class="chart map"',
+        "What changed",
+        "Every approach, by date",
+    ]
+    places = [text.index(part) for part in order]
+    assert places == sorted(places)
+
+
+def test_old_map_address_leads_to_the_main_page(conn, site):
+    save(conn, DAY_1, BASE)
+    text = read(site() / "map.html")
+    assert '<meta http-equiv="refresh" content="0; url=index.html">' in text
+    assert '<a href="index.html">' in text
 
 
 def test_names_on_the_map_are_escaped(conn, site):
     save(conn, DAY_1, replace(NEAR, fullname="<b>x</b>"))
     fill_map(conn)
-    text = read(site() / "map.html")
+    text = read(site() / "index.html")
     assert "<b>" not in text
     assert "&lt;b&gt;x" in text
